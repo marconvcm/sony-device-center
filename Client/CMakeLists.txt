@@ -108,7 +108,7 @@ if (WIN32)
     )
 
     target_link_libraries(SonyHeadphonesClient
-        PRIVATE d3d11
+        PRIVATE d3d11 d3dcompiler dwmapi
     )
 endif ()
 
