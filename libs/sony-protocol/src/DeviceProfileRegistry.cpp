@@ -185,6 +185,14 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
             }
         },
 
+        // WH-CH520: MDR V2 handshake is documented in the model capture:
+        // https://github.com/ncr/omarchy-headphones/blob/main/docs/captures/sony-wh-ch520.txt
+        // Issue #65 reports a single battery reading with the phone disconnected.
+        DeviceProfile{
+            .model = SonyModel::WHCH520,
+            .protocol = SonyProtocolVersion::V2,
+            .capabilities = DeviceCapabilities{.battery = true}
+        },
         // WH-CH720N (V2 protocol, over-ear, EQ, DSEE, multipoint)
         DeviceProfile{
             .model = SonyModel::WHCH720N,
@@ -289,6 +297,9 @@ SonyModel DeviceProfileRegistry::identifyModel(std::string_view deviceName) noex
         return SonyModel::WF1000XM6;
     }
 
+    if (upper == "WH-CH520" || upper == "SONY WH-CH520") {
+        return SonyModel::WHCH520;
+    }
     if (upper.find("WH-CH720N") != std::string::npos || upper.find("CH720N") != std::string::npos) {
         return SonyModel::WHCH720N;
     }

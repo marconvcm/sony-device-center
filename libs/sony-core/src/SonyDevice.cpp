@@ -60,13 +60,24 @@ void SonyDevice::connect(const transport::DeviceAddress& address, std::string_vi
             _state.features[name].availability = supported ? "unknown" : "unsupported";
     }
     _transport->connect(address);
+    const bool isCh520 = _profile.model == protocol::SonyModel::WHCH520;
+    if (isCh520 && _transport->connectedToV2Service() == false) {
+        _transport->disconnect();
+        throw SonyException(SonyErrorCode::InvalidResponse,
+                            "WH-CH520 requires the Sony V2 RFCOMM service");
+    }
     _setupSession();
 
     if (_protocol) {
         try {
             _protocol->initDevice();
         } catch (const SonyException& ex) {
-            Logger::warn(LogCategory::Device, "Device init handshake failed: " + std::string(ex.what()));
+            const auto message = "Device init handshake failed: " + std::string(ex.what());
+            Logger::warn(LogCategory::Device, message);
+            if (isCh520) {
+                disconnect();
+                throw SonyException(ex.code(), message);
+            }
         }
     }
 
@@ -137,7 +148,8 @@ void SonyDevice::_setupSession() {
     } else {
         _protocol = std::make_unique<protocol::ProtocolV2>(*_session, _capabilities.tenBandEqualizer,
                                                            _capabilities.noiseControlLayout,
-            _profile.model == protocol::SonyModel::WF1000XM4);
+            _profile.model == protocol::SonyModel::WF1000XM4,
+            _profile.model == protocol::SonyModel::WHCH520);
     }
 
     _session->onNotification([this](const protocol::SonyFrame& frame) {
@@ -152,6 +164,11 @@ void SonyDevice::_onNotification(const protocol::SonyFrame& frame) {
     std::string feature;
     {
         std::lock_guard lock(_stateMutex);
+        if (_profile.model == protocol::SonyModel::WHCH520) {
+            const auto& p = frame.payload;
+            if (p.size() != 4 || (p[0] != 0x23 && p[0] != 0x25) ||
+                p[1] != 0x00 || p[2] > 100 || p[3] > 1) return;
+        }
         if (!_dispatcher.parseNotificationPayload(frame.payload, _state, false)) return;
         const auto opcode = frame.payload[0];
         feature = (opcode == 0x23 || opcode == 0x25) ? "battery" :
@@ -247,6 +264,8 @@ void SonyDevice::refreshDsee() {
 
 void SonyDevice::setNoiseControl(const protocol::NoiseControlState& nc) {
     if (!_protocol) return;
+    if (_profile.model == protocol::SonyModel::WHCH520)
+        throw SonyException(SonyErrorCode::Unsupported, "Noise control control is unavailable for WH-CH520");
     _protocol->setNoiseControl(nc);
     {
         std::lock_guard lock(_stateMutex);
@@ -276,6 +295,8 @@ void SonyDevice::setAmbient(int level, bool focusOnVoice) {
 void SonyDevice::setEqualizerPreset(int preset) {
     if (preset < 0 || preset > 255) return;
     if (!_protocol) return;
+    if (_profile.model == protocol::SonyModel::WHCH520)
+        throw SonyException(SonyErrorCode::Unsupported, "Equalizer control is unavailable for WH-CH520");
     _protocol->setEqualizerPreset(preset);
     {
         std::lock_guard lock(_stateMutex);
@@ -288,6 +309,8 @@ void SonyDevice::setEqualizerPreset(int preset) {
 
 void SonyDevice::setEqualizerCustom(int clearBass, const std::vector<int>& bands) {
     if (!_protocol) return;
+    if (_profile.model == protocol::SonyModel::WHCH520)
+        throw SonyException(SonyErrorCode::Unsupported, "Equalizer control is unavailable for WH-CH520");
     _protocol->setEqualizerCustom(clearBass, bands);
     {
         std::lock_guard lock(_stateMutex);
@@ -302,6 +325,8 @@ void SonyDevice::setEqualizerCustom(int clearBass, const std::vector<int>& bands
 
 void SonyDevice::setDsee(bool enabled) {
     if (!_protocol) return;
+    if (_profile.model == protocol::SonyModel::WHCH520)
+        throw SonyException(SonyErrorCode::Unsupported, "DSEE control is unavailable for WH-CH520");
     _protocol->setDsee(enabled);
     {
         std::lock_guard lock(_stateMutex);
@@ -313,6 +338,8 @@ void SonyDevice::setDsee(bool enabled) {
 
 void SonyDevice::setAutoPowerOff(int index) {
     if (!_protocol) return;
+    if (_profile.model == protocol::SonyModel::WHCH520)
+        throw SonyException(SonyErrorCode::Unsupported, "Auto power-off control is unavailable for WH-CH520");
     _protocol->setAutoPowerOff(index);
     {
         std::lock_guard lock(_stateMutex);
@@ -324,6 +351,8 @@ void SonyDevice::setAutoPowerOff(int index) {
 
 void SonyDevice::setSpeakToChat(bool enabled) {
     if (!_protocol) return;
+    if (_profile.model == protocol::SonyModel::WHCH520)
+        throw SonyException(SonyErrorCode::Unsupported, "Speak-to-Chat control is unavailable for WH-CH520");
     _protocol->setSpeakToChat(enabled);
     {
         std::lock_guard lock(_stateMutex);
@@ -335,6 +364,8 @@ void SonyDevice::setSpeakToChat(bool enabled) {
 
 void SonyDevice::setAdaptiveVolume(bool enabled) {
     if (!_protocol) return;
+    if (_profile.model == protocol::SonyModel::WHCH520)
+        throw SonyException(SonyErrorCode::Unsupported, "Adaptive volume control is unavailable for WH-CH520");
     _protocol->setAdaptiveVolume(enabled);
     {
         std::lock_guard lock(_stateMutex);

@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include "../protocol/ReplyingFakeTransport.h"
 #include "sony/core/SonyDevice.h"
 #include "sony/protocol/FrameCodec.h"
 #include "sony/transport/FakeTransport.h"
@@ -219,4 +220,74 @@ TEST_CASE("SonyDevice unsolicited notification dispatch", "[core][device]") {
     CHECK(dev.snapshot()->battery.main.value_or(-1) == 88);
 
     dev.disconnect();
+}
+
+TEST_CASE("WH-CH520 validates the V2 service and only queries its single battery", "[core][ch520]") {
+    class Ch520Transport : public sony::test::ReplyingFakeTransport {
+    public:
+        bool v2 = true;
+        std::optional<bool> connectedToV2Service() const noexcept override { return v2; }
+    };
+
+    auto transport = std::make_shared<Ch520Transport>();
+    SonyDevice dev(transport, SonyProtocolVersion::V1);
+    const DeviceAddress address("11:22:33:44:55:66");
+    const SonyFrame handshake{.type = DataType::DataMdr, .sequence = 1,
+                              .payload = {0x01, 0x00, 0x03, 0x00, 0x10, 0x01, 0x00, 0x00}};
+    const SonyFrame ackFirst{.type = DataType::Ack, .sequence = 1};
+    const SonyFrame ackSecond{.type = DataType::Ack, .sequence = 0};
+
+    SECTION("A V1 RFCOMM service is rejected before sending any bytes") {
+        transport->v2 = false;
+        CHECK_THROWS_AS(dev.connect(address, "WH-CH520"), SonyException);
+        CHECK_FALSE(transport->isConnected());
+        CHECK(transport->sentFrames().empty());
+    }
+    SECTION("An ACK alone cannot establish a Sony session") {
+        transport->queueReply({ackFirst});
+        CHECK_THROWS_AS(dev.connect(address, "WH-CH520"), SonyException);
+        CHECK_FALSE(dev.isConnected());
+        REQUIRE(transport->sentFrames().size() == 1);
+        CHECK(FrameCodec::decode(transport->sentFrames().front()).payload ==
+              std::vector<uint8_t>{0x00, 0x00});
+    }
+    SECTION("A malformed handshake prevents any battery inquiry") {
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1,
+                                         .payload = {0x01, 0x00}}});
+        CHECK_THROWS_AS(dev.connect(address, "WH-CH520"), SonyException);
+        CHECK_FALSE(dev.isConnected());
+        for (const auto& bytes : transport->sentFrames()) {
+            CHECK(FrameCodec::decode(bytes).payload != std::vector<uint8_t>{0x22, 0x00});
+        }
+    }
+    SECTION("A valid V2 handshake enables a battery reading") {
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 85, 1}}});
+        dev.connect(address, "Sony wh-ch520");
+        CHECK(dev.isConnected());
+        CHECK(dev.profile().model == SonyModel::WHCH520);
+        CHECK(dev.protocolVersion() == SonyProtocolVersion::V2);
+        CHECK(dev.state().battery.main == 85);
+        CHECK(dev.state().battery.charging);
+        CHECK_FALSE(dev.capabilities().noiseCancelling);
+        CHECK_FALSE(dev.capabilities().ambientSound);
+        CHECK_THROWS_AS(dev.setAnc(true), SonyException);
+        CHECK_THROWS_AS(dev.setEqualizerPreset(1), SonyException);
+        REQUIRE(transport->sentFrames().size() == 4);
+        CHECK(FrameCodec::decode(transport->sentFrames()[2]).payload ==
+              std::vector<uint8_t>{0x22, 0x00});
+    }
+    SECTION("An out-of-range battery response leaves the value unknown") {
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 255, 0}}});
+        dev.connect(address, "WH-CH520");
+        CHECK(dev.isConnected());
+        const auto state = dev.state();
+        CHECK_FALSE(state.battery.main.has_value());
+        CHECK(state.features.at("battery").availability == "unknown");
+        CHECK(state.features.at("battery").error == "Invalid WH-CH520 single-battery response");
+        REQUIRE(transport->sentFrames().size() == 4);
+    }
 }

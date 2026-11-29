@@ -38,6 +38,11 @@ bool BluetoothConnectorTransport::isConnected() const noexcept {
     return _connector && _connector->isConnected();
 }
 
+std::optional<bool> BluetoothConnectorTransport::connectedToV2Service() const noexcept {
+    if (!isConnected()) return std::nullopt;
+    return _connector->getProtocolVersion() == ::SonyProtocolVersion::V2;
+}
+
 size_t BluetoothConnectorTransport::send(std::span<const std::byte> data) {
     if (!_connector || !_connector->isConnected()) {
         throw SonyException(SonyErrorCode::Disconnected, "Transport not connected");

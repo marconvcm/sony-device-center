@@ -27,20 +27,26 @@ int apoIndexFromCode(uint8_t c0, uint8_t c1) {
 
 } // namespace
 
-ProtocolV2::ProtocolV2(SonyProtocolSession& session, bool tenBandEqualizer, NoiseControlLayout noiseControlLayout, bool detailedBattery)
+ProtocolV2::ProtocolV2(SonyProtocolSession& session, bool tenBandEqualizer, NoiseControlLayout noiseControlLayout, bool detailedBattery, bool requireV2Handshake)
     : _session(session), _tenBandEqualizer(tenBandEqualizer),
-      _noiseControlLayout(noiseControlLayout), _detailedBattery(detailedBattery) {}
+      _noiseControlLayout(noiseControlLayout), _detailedBattery(detailedBattery),
+      _requireV2Handshake(requireV2Handshake) {}
 
 void ProtocolV2::initDevice() {
     // V2 handshake init: 0x00 0x00 -> RET 0x01
     try {
-        _session.sendAndAwaitResponse(
+        const auto reply = _session.sendAndAwaitResponse(
             SonyFrame{ .type = DataType::DataMdr, .payload = {0x00, 0x00} },
             0x01,
             -1,
             std::chrono::milliseconds(1000)
         );
-    } catch (const SonyException&) {}
+        if (_requireV2Handshake && (reply.payload.size() != 8 || reply.payload[1] != 0x00)) {
+            throw SonyException(SonyErrorCode::InvalidResponse, "Expected Sony V2 protocol information");
+        }
+    } catch (const SonyException&) {
+        if (_requireV2Handshake) throw;
+    }
 }
 
 BatteryState ProtocolV2::getBattery() {
@@ -55,12 +61,20 @@ BatteryState ProtocolV2::getBattery() {
             0x00,
             std::chrono::milliseconds(1000)
         );
-        if (resp.payload.size() >= 4) {
+        if (resp.payload.size() >= 4 &&
+            (!_requireV2Handshake || (resp.payload.size() == 4 &&
+             resp.payload[2] <= 100 && resp.payload[3] <= 1))) {
             state.main = static_cast<int>(resp.payload[2]);
             state.charging = (resp.payload[3] == 1);
             if (!_detailedBattery) return state;
         }
-    } catch (const SonyException&) {}
+    } catch (const SonyException&) {
+        if (_requireV2Handshake) throw;
+    }
+
+    if (_requireV2Handshake) {
+        throw SonyException(SonyErrorCode::InvalidResponse, "Invalid WH-CH520 single-battery response");
+    }
 
     // 2. Dual L/R battery for TWS earbuds: GET 22 09 -> RET 23 09 <Llvl> <Lchg> <Rlvl> <Rchg>
     try {
