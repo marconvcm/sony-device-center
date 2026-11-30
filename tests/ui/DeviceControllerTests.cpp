@@ -3,6 +3,7 @@
 #include "DeviceBackend.h"
 #include "sony/core/DeviceService.h"
 #include "../support/ReplyTransport.h"
+#include "../protocol/ReplyingFakeTransport.h"
 #include <chrono>
 #include <condition_variable>
 using namespace sony;
@@ -52,6 +53,30 @@ private slots:
         QCOMPARE(controller.batteryLeft(), -1);
         QCOMPARE(controller.batteryRight(), -1);
         QCOMPARE(controller.batteryCase(), -1);
+    }
+    void ch520UsesItsOwnProductPhoto() {
+        using namespace sony::protocol;
+        auto transport = std::make_shared<sony::test::ReplyingFakeTransport>();
+        transport->queueReply({
+            {.type = DataType::Ack, .sequence = 1},
+            {.type = DataType::DataMdr, .sequence = 1,
+             .payload = {0x01, 0x00, 0x03, 0x00, 0x10, 0x01, 0x00, 0x00}}
+        });
+        transport->queueReply({
+            {.type = DataType::Ack, .sequence = 0},
+            {.type = DataType::DataMdr, .sequence = 0, .payload = {0x23, 0x00, 70, 0}}
+        });
+        auto service = std::make_shared<core::DeviceService>(transport);
+        service->connect(transport::DeviceAddress("11:22:33:44:55:66"), "Sony WH-CH520");
+        DeviceCenterController controller(nullptr, service);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.heroImagePath(),
+                                  QString("resources/devices/wh-ch520.png"), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 2000);
+        QVERIFY(!controller.microphoneAvailable());
+        QVERIFY(!controller.microphoneMuted());
+        controller.setMicrophoneMuted(true);
+        QVERIFY(!controller.busy());
+        QVERIFY(!controller.microphoneMuted());
     }
     void destructionCancelsPendingBackendWork() {
         auto service = std::make_shared<CancellableService>();

@@ -31,6 +31,7 @@ private:
     Json request(const std::string& method, const Json& params = Json::object());
     void poll();
     void publish();
+    void publishSnapshot(Json data);
     void subscribe();
     std::shared_ptr<core::IDeviceService> _service;
     std::mutex _serviceMutex;

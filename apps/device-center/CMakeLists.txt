@@ -105,6 +105,7 @@ install(TARGETS sony-device-center
     BUNDLE  DESTINATION .)
 
 if(WIN32)
+    target_link_libraries(sony-device-center PRIVATE ole32 cfgmgr32 uuid)
     # A console-subsystem binary pops a terminal window next to the GUI on
     # every launch. The app has no console UI, so build it as a GUI-subsystem
     # executable; Qt6::Core supplies the WinMain shim.
@@ -150,6 +151,9 @@ if(BUILD_TESTING)
         target_include_directories(sony-ui-tests PRIVATE include)
         target_compile_definitions(sony-ui-tests PRIVATE SONY_DEVICE_CENTER_VERSION="${SonyDeviceCenter_VERSION}")
         target_link_libraries(sony-ui-tests PRIVATE Qt6::Test Qt6::Gui sony-core)
+        if(WIN32)
+            target_link_libraries(sony-ui-tests PRIVATE ole32 cfgmgr32 uuid)
+        endif()
         add_test(NAME "device-controller-worker-integration" COMMAND sony-ui-tests)
         set_tests_properties("device-controller-worker-integration" PROPERTIES TIMEOUT 25)
     endif()

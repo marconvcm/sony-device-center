@@ -29,6 +29,11 @@ ApplicationWindow {
     }
 
     property int navIndex: 0
+    readonly property bool showNoiseControl: !controller.connected || controller.hasAnc || controller.hasAmbient
+    onShowNoiseControlChanged: {
+        if (!showNoiseControl && navIndex === 1)
+            navIndex = 0
+    }
 
     // Reactive i18n helper
     function tr(key) {
@@ -738,7 +743,7 @@ ApplicationWindow {
                         width: parent.width
                         height: 44
                         radius: 12
-                        y: window.navIndex * 50
+                        y: (window.navIndex > 1 && !window.showNoiseControl ? window.navIndex - 1 : window.navIndex) * 50
                         color: Qt.rgba(window.accent.r, window.accent.g, window.accent.b, 0.14)
                         border.width: 1
                         border.color: Qt.rgba(window.accent.r, window.accent.g, window.accent.b, 0.45)
@@ -765,7 +770,7 @@ ApplicationWindow {
                             { idx: 3, key: "nav_audio_features",  glyph: window.icons.sparkle },
                             { idx: 4, key: "nav_device_switcher", glyph: window.icons.swap },
                             { idx: 5, key: "nav_settings",        glyph: window.icons.settings }
-                        ]
+                        ].filter(item => window.showNoiseControl || item.idx !== 1)
 
                         delegate: Item {
                             id: navItem
@@ -774,7 +779,7 @@ ApplicationWindow {
 
                             width: parent.width
                             height: 44
-                            y: modelData.idx * 50
+                            y: (modelData.idx > 1 && !window.showNoiseControl ? modelData.idx - 1 : modelData.idx) * 50
 
                             Rectangle {
                                 anchors.fill: parent
@@ -918,7 +923,7 @@ ApplicationWindow {
                                 { k: "Battery", v: controller.batteryLevel >= 0 ? controller.batteryLevel + "%" : "Unknown" },
                                 { k: "Mode", v: controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "ANC"
                                               : controller.noiseControlMode === "ambient" ? "Ambient" : "Off" }
-                            ]
+                            ].filter(item => window.showNoiseControl || item.k !== "Mode")
 
                             delegate: Rectangle {
                                 id: statChip
@@ -1053,7 +1058,8 @@ ApplicationWindow {
                                 textFormat: Text.PlainText
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.topMargin: 10
-                                text: controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "Noise Cancelling"
+                                text: !window.showNoiseControl ? controller.deviceName
+                                    : controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "Noise Cancelling"
                                     : controller.noiseControlMode === "ambient" ? "Ambient Sound"
                                     : "Processing Off"
                                 color: window.txt
@@ -1066,6 +1072,7 @@ ApplicationWindow {
                                 textFormat: Text.PlainText
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.topMargin: 2
+                                visible: window.showNoiseControl
                                 text: controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "The outside world is sealed out"
                                     : controller.noiseControlMode === "ambient" ? "Level " + controller.ambientLevel + " · hearing your surroundings"
                                     : "Straight signal, no processing"
@@ -1075,12 +1082,14 @@ ApplicationWindow {
 
                             // Quick actions
                             RowLayout {
+                                visible: window.showNoiseControl
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.topMargin: 30
                                 spacing: 11
 
                                 PillButton {
                                     text: "Noise Cancelling"
+                                    visible: controller.hasAnc
                                     glyphPath: window.icons.shield
                                     tint: window.accent
                                     active: controller.noiseControlMode === "cancelling"
@@ -1089,6 +1098,7 @@ ApplicationWindow {
 
                                 PillButton {
                                     text: "Ambient"
+                                    visible: controller.hasAmbient
                                     glyphPath: window.icons.mic
                                     tint: window.ambientWarm
                                     active: controller.noiseControlMode === "ambient"
@@ -1102,6 +1112,20 @@ ApplicationWindow {
                                     active: controller.noiseControlMode === "off"
                                     onClicked: controller.setNoiseControlOff()
                                 }
+                            }
+
+                            PillButton {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.topMargin: 12
+                                visible: Qt.platform.os === "windows" && controller.connected
+                                    && (controller.deviceName.toLowerCase() === "wh-ch520"
+                                        || controller.deviceName.toLowerCase() === "sony wh-ch520")
+                                enabled: controller.microphoneAvailable && !controller.busy
+                                text: !controller.microphoneAvailable ? "Microphone unavailable"
+                                    : controller.microphoneMuted ? "Unmute microphone" : "Mute microphone"
+                                glyphPath: window.icons.mic
+                                active: controller.microphoneAvailable && controller.microphoneMuted
+                                onClicked: controller.setMicrophoneMuted(!controller.microphoneMuted)
                             }
 
                             // Secondary: a link to another screen, not a fourth mode.
