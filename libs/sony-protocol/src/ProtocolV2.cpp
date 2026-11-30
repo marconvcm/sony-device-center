@@ -27,20 +27,26 @@ int apoIndexFromCode(uint8_t c0, uint8_t c1) {
 
 } // namespace
 
-ProtocolV2::ProtocolV2(SonyProtocolSession& session, bool tenBandEqualizer, NoiseControlLayout noiseControlLayout, bool detailedBattery)
+ProtocolV2::ProtocolV2(SonyProtocolSession& session, bool tenBandEqualizer, NoiseControlLayout noiseControlLayout, bool detailedBattery, bool requireV2Handshake)
     : _session(session), _tenBandEqualizer(tenBandEqualizer),
-      _noiseControlLayout(noiseControlLayout), _detailedBattery(detailedBattery) {}
+      _noiseControlLayout(noiseControlLayout), _detailedBattery(detailedBattery),
+      _requireV2Handshake(requireV2Handshake) {}
 
 void ProtocolV2::initDevice() {
     // V2 handshake init: 0x00 0x00 -> RET 0x01
     try {
-        _session.sendAndAwaitResponse(
+        const auto reply = _session.sendAndAwaitResponse(
             SonyFrame{ .type = DataType::DataMdr, .payload = {0x00, 0x00} },
             0x01,
             -1,
             std::chrono::milliseconds(1000)
         );
-    } catch (const SonyException&) {}
+        if (_requireV2Handshake && (reply.payload.size() != 8 || reply.payload[1] != 0x00)) {
+            throw SonyException(SonyErrorCode::InvalidResponse, "Expected Sony V2 protocol information");
+        }
+    } catch (const SonyException&) {
+        if (_requireV2Handshake) throw;
+    }
 }
 
 BatteryState ProtocolV2::getBattery() {
@@ -55,12 +61,20 @@ BatteryState ProtocolV2::getBattery() {
             0x00,
             std::chrono::milliseconds(1000)
         );
-        if (resp.payload.size() >= 4) {
+        if (resp.payload.size() >= 4 &&
+            (!_requireV2Handshake || (resp.payload.size() == 4 &&
+             resp.payload[2] <= 100 && resp.payload[3] <= 1))) {
             state.main = static_cast<int>(resp.payload[2]);
             state.charging = (resp.payload[3] == 1);
             if (!_detailedBattery) return state;
         }
-    } catch (const SonyException&) {}
+    } catch (const SonyException&) {
+        if (_requireV2Handshake) throw;
+    }
+
+    if (_requireV2Handshake) {
+        throw SonyException(SonyErrorCode::InvalidResponse, "Invalid WH-CH520 single-battery response");
+    }
 
     // 2. Dual L/R battery for TWS earbuds: GET 22 09 -> RET 23 09 <Llvl> <Lchg> <Rlvl> <Rchg>
     try {
@@ -154,6 +168,10 @@ EqualizerState ProtocolV2::getEqualizer() {
     const size_t count = resp.payload[3];
     if (resp.payload.size() < 4 + count)
         throw SonyException(SonyErrorCode::InvalidResponse, "Truncated equalizer response");
+    if (_requireV2Handshake && (count != 6 || resp.payload.size() != 10 ||
+        !std::all_of(resp.payload.begin() + 4, resp.payload.end(), [](uint8_t value) { return value <= 20; }))) {
+        throw SonyException(SonyErrorCode::InvalidResponse, "WH-CH520 equalizer layout not recognized");
+    }
     if (_tenBandEqualizer) {
         // <preset> 0a <b1..b10>, raw units, no bias.
         state.clearBass = 0;
@@ -222,10 +240,11 @@ bool ProtocolV2::getDsee() {
         0x01,
         std::chrono::milliseconds(1000)
     );
-    if (resp.payload.size() >= 3) {
+    if (resp.payload.size() >= 3 &&
+        (!_requireV2Handshake || (resp.payload.size() == 3 && resp.payload[2] <= 1))) {
         return resp.payload[2] != 0;
     }
-    throw SonyException(SonyErrorCode::InvalidResponse, "Incomplete Dsee response");
+    throw SonyException(SonyErrorCode::InvalidResponse, "Invalid DSEE response");
 }
 
 void ProtocolV2::setDsee(bool enabled) {
@@ -239,17 +258,21 @@ void ProtocolV2::setDsee(bool enabled) {
 }
 
 std::string ProtocolV2::getFirmwareVersion() {
-    // GET: 04 02 -> RET: 05 02 <ascii version...>
+    // GET: 04 02 -> RET: 05 02 <length> <version bytes>
     auto resp = _session.sendAndAwaitResponse(
         SonyFrame{ .type = DataType::DataMdr, .payload = {0x04, 0x02} },
         0x05,
-        -1,
+        0x02,
         std::chrono::milliseconds(1000)
     );
-    if (resp.payload.size() > 3) {
-        return std::string(resp.payload.begin() + 3, resp.payload.end());
+    const auto& payload = resp.payload;
+    if (payload.size() <= 3 || payload[2] != payload.size() - 3 ||
+        !std::all_of(payload.begin() + 3, payload.end(), [](uint8_t byte) {
+            return byte >= 0x21 && byte <= 0x7e;
+        })) {
+        throw SonyException(SonyErrorCode::InvalidResponse, "Invalid V2 firmware version response");
     }
-    return "";
+    return std::string(payload.begin() + 3, payload.end());
 }
 
 std::string ProtocolV2::getCodec() {
@@ -257,13 +280,13 @@ std::string ProtocolV2::getCodec() {
     auto resp = _session.sendAndAwaitResponse(
         SonyFrame{ .type = DataType::DataMdr, .payload = {0x12, 0x02} },
         0x13,
-        -1,
+        0x02,
         std::chrono::milliseconds(1000)
     );
-    if (resp.payload.size() >= 3) {
-        return codecName(resp.payload[2]);
+    if (resp.payload.size() != 3) {
+        throw SonyException(SonyErrorCode::InvalidResponse, "Invalid V2 audio codec response");
     }
-    return "";
+    return codecName(resp.payload[2]);
 }
 
 int ProtocolV2::getAutoPowerOff() {

@@ -54,7 +54,7 @@ elseif(WIN32)
     target_include_directories(sony-transport PRIVATE
         "${SONYBRIDGE_CLIENT_DIR}/windows"
     )
-    target_link_libraries(sony-transport PUBLIC bthprops ws2_32)
+    target_link_libraries(sony-transport PUBLIC bthprops ws2_32 rpcrt4)
     target_compile_definitions(sony-transport PUBLIC SONY_HAS_WINDOWS_BLUETOOTH=1)
 elseif(APPLE)
     target_sources(sony-transport PRIVATE

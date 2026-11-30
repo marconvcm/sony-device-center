@@ -210,7 +210,7 @@ TEST_CASE("ProtocolV2: handles peripheral feature inquiries", "[protocol][v2]")
     SECTION("firmware version")
     {
         fake.queueIncoming(FrameCodec::encode(SonyFrame{ .type = DataType::Ack, .sequence = 0 }));
-        fake.queueIncoming(FrameCodec::encode(SonyFrame{ .type = DataType::DataMdr, .sequence = 1, .payload = {0x05, 0x02, 0x00, '2', '.', '0', '.', '1'} }));
+        fake.queueIncoming(FrameCodec::encode(SonyFrame{ .type = DataType::DataMdr, .sequence = 1, .payload = {0x05, 0x02, 0x05, '2', '.', '0', '.', '1'} }));
 
         auto fw = v2.getFirmwareVersion();
         REQUIRE(fw == "2.0.1");

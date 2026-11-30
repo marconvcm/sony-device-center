@@ -68,6 +68,10 @@ void DeviceCenterController::_send(const QString& method, const QJsonObject& par
 void DeviceCenterController::_applySnapshot(const QByteArray& data) {
     const auto s = QJsonDocument::fromJson(data).object();
     _connected = s.value("connected").toBool();
+    const auto mic = s.value("microphoneMuted");
+    _microphoneEndpoint = s.value("microphoneEndpoint").toString();
+    _microphoneAvailable = _connected && mic.isBool() && !_microphoneEndpoint.isEmpty();
+    _microphoneMuted = _microphoneAvailable && mic.toBool();
     _connectionState = s.value("connectionState").toString("disconnected");
     if (s.contains("name")) _deviceName = s.value("name").toString();
     if (s.contains("address")) _deviceAddress = s.value("address").toString();
@@ -96,8 +100,16 @@ void DeviceCenterController::_applySnapshot(const QByteArray& data) {
     _clearBass = eq.value("clearBass").toInt(); _equalizerBands = eq.value("bands").toArray().toVariantList();
     _dsee = s.value("dsee").toBool(); _speakToChat = s.value("speakToChat").toBool();
     _adaptiveVolume = s.value("adaptiveVolume").toBool(); _autoPowerOff = s.value("autoPowerOff").toInt();
+    _firmware = _connected && valid("firmware") ? s.value("firmware").toString() : QString{};
     _codec = _connected && valid("codec") ? s.value("codec").toString("Unknown") : "Unknown";
     emit stateChanged(); emit capabilitiesChanged();
+}
+
+void DeviceCenterController::setMicrophoneMuted(bool muted) {
+    if (_microphoneAvailable) {
+        _send("microphoneMute", {{"muted", muted}, {"address", _deviceAddress},
+                                  {"endpoint", _microphoneEndpoint}});
+    }
 }
 
 QString DeviceCenterController::deviceName() const { return _deviceName; }
@@ -135,6 +147,8 @@ QString DeviceCenterController::heroImagePath() const {
         return "resources/devices/wh-1000xm4.png";
     } else if (lower.contains("xm3")) {
         return "resources/devices/wh-1000xm3.png";
+    } else if (lower == "wh-ch520" || lower == "sony wh-ch520") {
+        return "resources/devices/wh-ch520.png";
     } else if (lower.contains("ch720")) {
         return "resources/devices/wh-ch720n.png";
     } else if (lower.contains("linkbuds")) {

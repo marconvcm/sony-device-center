@@ -48,7 +48,7 @@ TEST_CASE("CapabilityDiscovery: unknown device probes and populates cache", "[pr
     // Fake an unknown device: queue responses for FW, battery, and DSEE
     // 1. FW
     fake.queueIncoming(FrameCodec::encode(SonyFrame{ .type = DataType::Ack, .sequence = 0 }));
-    fake.queueIncoming(FrameCodec::encode(SonyFrame{ .type = DataType::DataMdr, .sequence = 1, .payload = {0x05, 0x02, 0x00, '1', '.', '0'} }));
+    fake.queueIncoming(FrameCodec::encode(SonyFrame{ .type = DataType::DataMdr, .sequence = 1, .payload = {0x05, 0x02, 0x03, '1', '.', '0'} }));
     // 2. Battery
     fake.queueIncoming(FrameCodec::encode(SonyFrame{ .type = DataType::Ack, .sequence = 1 }));
     fake.queueIncoming(FrameCodec::encode(SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0x23, 0x00, 90, 0} }));

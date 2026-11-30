@@ -1,4 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include "../protocol/ReplyingFakeTransport.h"
 #include "sony/core/SonyDevice.h"
 #include "sony/protocol/FrameCodec.h"
 #include "sony/transport/FakeTransport.h"
@@ -219,4 +221,167 @@ TEST_CASE("SonyDevice unsolicited notification dispatch", "[core][device]") {
     CHECK(dev.snapshot()->battery.main.value_or(-1) == 88);
 
     dev.disconnect();
+}
+
+TEST_CASE("WH-CH520 validates V2 and confirms settings from device replies", "[core][ch520]") {
+    class Ch520Transport : public sony::test::ReplyingFakeTransport {
+    public:
+        bool v2 = true;
+        std::optional<bool> connectedToV2Service() const noexcept override { return v2; }
+    };
+
+    auto transport = std::make_shared<Ch520Transport>();
+    SonyDevice dev(transport, SonyProtocolVersion::V1);
+    const DeviceAddress address("11:22:33:44:55:66");
+    const SonyFrame handshake{.type = DataType::DataMdr, .sequence = 1,
+                              .payload = {0x01, 0x00, 0x03, 0x00, 0x10, 0x01, 0x00, 0x00}};
+    const SonyFrame ackFirst{.type = DataType::Ack, .sequence = 1};
+    const SonyFrame ackSecond{.type = DataType::Ack, .sequence = 0};
+
+    SECTION("A V1 RFCOMM service is rejected before sending any bytes") {
+        transport->v2 = false;
+        CHECK_THROWS_AS(dev.connect(address, "WH-CH520"), SonyException);
+        CHECK_FALSE(transport->isConnected());
+        CHECK(transport->sentFrames().empty());
+    }
+    SECTION("An ACK alone cannot establish a Sony session") {
+        transport->queueReply({ackFirst});
+        CHECK_THROWS_AS(dev.connect(address, "WH-CH520"), SonyException);
+        CHECK_FALSE(dev.isConnected());
+        REQUIRE(transport->sentFrames().size() == 1);
+        CHECK(FrameCodec::decode(transport->sentFrames().front()).payload ==
+              std::vector<uint8_t>{0x00, 0x00});
+    }
+    SECTION("A malformed handshake prevents any battery inquiry") {
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1,
+                                         .payload = {0x01, 0x00}}});
+        CHECK_THROWS_AS(dev.connect(address, "WH-CH520"), SonyException);
+        CHECK_FALSE(dev.isConnected());
+        for (const auto& bytes : transport->sentFrames()) {
+            CHECK(FrameCodec::decode(bytes).payload != std::vector<uint8_t>{0x22, 0x00});
+        }
+    }
+    SECTION("A valid V2 handshake enables a battery reading") {
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 85, 1}}});
+        dev.connect(address, "Sony wh-ch520");
+        CHECK(dev.isConnected());
+        CHECK(dev.profile().model == SonyModel::WHCH520);
+        CHECK(dev.protocolVersion() == SonyProtocolVersion::V2);
+        CHECK(dev.state().battery.main == 85);
+        CHECK(dev.state().battery.charging);
+        CHECK_FALSE(dev.capabilities().noiseCancelling);
+        CHECK_FALSE(dev.capabilities().ambientSound);
+        CHECK_THROWS_AS(dev.setAnc(true), SonyException);
+        CHECK_THROWS_AS(dev.setEqualizerPreset(1), SonyException);
+        REQUIRE(transport->sentFrames().size() == 4);
+        CHECK(FrameCodec::decode(transport->sentFrames()[2]).payload ==
+              std::vector<uint8_t>{0x22, 0x00});
+    }
+    SECTION("Firmware metadata is optional and leaves battery and connection intact") {
+        const int responseLength = GENERATE(0, 5, 6);
+        const bool valid = responseLength == 5;
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 70, 0}}});
+        dev.connect(address, "WH-CH520");
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1, .payload = {0x13, 0x02, 0x01}}});
+        if (responseLength == 0) {
+            transport->queueReply({ackSecond});
+        } else {
+            transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                .payload = {0x05, 0x02, static_cast<uint8_t>(responseLength), '1', '.', '0', '.', '6'}}});
+        }
+        for (int step = 0; step <= 4; ++step) dev.refreshSettingsStep();
+        const auto state = dev.state();
+        CHECK(dev.isConnected());
+        CHECK(state.battery.main == 70);
+        CHECK(state.codec == "SBC");
+        CHECK(state.firmware == (valid ? "1.0.6" : ""));
+        CHECK(state.features.at("firmware").availability == (valid ? "valid" : "unknown"));
+        REQUIRE(transport->sentFrames().size() == (responseLength == 0 ? 7 : 8));
+        CHECK(FrameCodec::decode(transport->sentFrames()[6]).payload == std::vector<uint8_t>{0x04, 0x02});
+    }
+    SECTION("The active codec is read from the V2 audio status") {
+        const auto codec = GENERATE(0x00, 0x01, 0x02);
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 70, 0}}});
+        dev.connect(address, "WH-CH520");
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1,
+            .payload = {0x13, 0x02, static_cast<uint8_t>(codec)}}});
+        for (int step = 0; step <= 3; ++step) dev.refreshSettingsStep();
+        const auto state = dev.state();
+        CHECK(dev.isConnected());
+        CHECK(state.battery.main == 70);
+        CHECK(state.codec == (codec == 1 ? "SBC" : codec == 2 ? "AAC" : ""));
+        CHECK(state.features.at("codec").availability == (codec ? "valid" : "unknown"));
+        REQUIRE(transport->sentFrames().size() == 6);
+        CHECK(FrameCodec::decode(transport->sentFrames()[4]).payload == std::vector<uint8_t>{0x12, 0x02});
+    }
+    SECTION("Equalizer displays the device readback after writing a preset") {
+        const bool accepted = GENERATE(true, false);
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 70, 0}}});
+        dev.connect(address, "WH-CH520");
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1,
+            .payload = {0x57, 0, 0, 6, 10, 10, 10, 10, 10, 10}}});
+        dev.refreshEqualizer();
+        transport->queueReply({ackSecond});
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 0,
+            .payload = {0x57, 0, static_cast<uint8_t>(accepted ? 0x16 : 0), 6, 10, 10, 10, 10, 10, 10}}});
+        if (accepted) CHECK_NOTHROW(dev.setEqualizerPreset(0x16));
+        else CHECK_THROWS_AS(dev.setEqualizerPreset(0x16), SonyException);
+        CHECK(dev.state().equalizer.preset == (accepted ? 0x16 : 0));
+        CHECK(dev.state().battery.main == 70);
+        CHECK(FrameCodec::decode(transport->sentFrames()[6]).payload == std::vector<uint8_t>{0x58, 0, 0x16, 0});
+    }
+    SECTION("Custom equalizer requires a valid five-band layout and verifies Clear Bass") {
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 70, 0}}});
+        dev.connect(address, "WH-CH520");
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1,
+            .payload = {0x57, 0, 0, 6, 10, 10, 10, 10, 10, 10}}});
+        dev.refreshEqualizer();
+        CHECK_THROWS_AS(dev.setEqualizerCustom(2, {1, 0}), SonyException);
+        transport->queueReply({ackSecond});
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 0,
+            .payload = {0x57, 0, 0xa0, 6, 12, 11, 10, 10, 10, 10}}});
+        CHECK_NOTHROW(dev.setEqualizerCustom(2, {1, 0, 0, 0, 0}));
+        CHECK(dev.state().equalizer.clearBass == 2);
+        CHECK(dev.state().equalizer.bands == std::vector<int>{1, 0, 0, 0, 0});
+    }
+    SECTION("DSEE reports the setting returned by the device after a write") {
+        const bool accepted = GENERATE(true, false);
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 70, 0}}});
+        dev.connect(address, "WH-CH520");
+        CHECK_THROWS_AS(dev.setDsee(true), SonyException);
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1, .payload = {0xe7, 1, 0}}});
+        dev.refreshDsee();
+        transport->queueReply({ackSecond});
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 0,
+            .payload = {0xe7, 1, static_cast<uint8_t>(accepted)}}});
+        if (accepted) CHECK_NOTHROW(dev.setDsee(true));
+        else CHECK_THROWS_AS(dev.setDsee(true), SonyException);
+        CHECK(dev.state().dsee == accepted);
+        CHECK(dev.state().battery.main == 70);
+        CHECK(FrameCodec::decode(transport->sentFrames()[6]).payload == std::vector<uint8_t>{0xe8, 1, 1});
+    }
+    SECTION("An out-of-range battery response leaves the value unknown") {
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 255, 0}}});
+        dev.connect(address, "WH-CH520");
+        CHECK(dev.isConnected());
+        const auto state = dev.state();
+        CHECK_FALSE(state.battery.main.has_value());
+        CHECK(state.features.at("battery").availability == "unknown");
+        CHECK(state.features.at("battery").error == "Invalid WH-CH520 single-battery response");
+        REQUIRE(transport->sentFrames().size() == 4);
+    }
 }

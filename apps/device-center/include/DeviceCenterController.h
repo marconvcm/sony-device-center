@@ -19,9 +19,12 @@ class DeviceCenterController : public QObject {
     Q_OBJECT
 
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
+    Q_PROPERTY(bool microphoneAvailable READ microphoneAvailable NOTIFY stateChanged)
+    Q_PROPERTY(bool microphoneMuted READ microphoneMuted NOTIFY stateChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY stateChanged)
     Q_PROPERTY(QString connectionState READ connectionState NOTIFY stateChanged)
     Q_PROPERTY(QString codec READ codec NOTIFY stateChanged)
+    Q_PROPERTY(QString firmware READ firmware NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap featureStatus READ featureStatus NOTIFY stateChanged)
     Q_PROPERTY(QString deviceName READ deviceName NOTIFY stateChanged)
     Q_PROPERTY(QString deviceAddress READ deviceAddress NOTIFY stateChanged)
@@ -65,9 +68,12 @@ public:
     ~DeviceCenterController() override;
 
     bool busy() const { return _busy; }
+    bool microphoneAvailable() const { return _microphoneAvailable; }
+    bool microphoneMuted() const { return _microphoneMuted; }
     QString lastError() const { return _lastError; }
     QString connectionState() const { return _connectionState; }
     QString codec() const { return _codec; }
+    QString firmware() const { return _firmware; }
     QVariantMap featureStatus() const { return _features; }
     Q_INVOKABLE void clearError() { _lastError.clear(); emit stateChanged(); }
     [[nodiscard]] QString deviceName() const;
@@ -107,6 +113,7 @@ public:
     [[nodiscard]] QString currentLanguage() const;
     [[nodiscard]] QVariantList availableLanguages() const;
 
+    Q_INVOKABLE void setMicrophoneMuted(bool muted);
     Q_INVOKABLE void setAnc(bool enabled);
     Q_INVOKABLE void setAmbient(int level, bool focusOnVoice = false);
     Q_INVOKABLE void setNoiseControlOff();
@@ -140,7 +147,10 @@ private:
     DeviceBackend* _backend{nullptr};
     quint64 _generation{0};
     bool _busy{true};
-    QString _lastError, _connectionState{"searching"}, _codec{"Unknown"};
+    bool _microphoneAvailable{false};
+    bool _microphoneMuted{false};
+    QString _microphoneEndpoint;
+    QString _lastError, _connectionState{"searching"}, _codec{"Unknown"}, _firmware;
     QVariantMap _features;
     QJsonObject _capabilities;
 

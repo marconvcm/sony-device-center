@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include "ReplyingFakeTransport.h"
 #include "sony/protocol/SonyProtocolSession.h"
 #include "sony/protocol/FrameCodec.h"
 #include "sony/transport/FakeTransport.h"
@@ -40,7 +41,7 @@ void queueFrame(FakeTransport& transport, const SonyFrame& frame) {
 
 TEST_CASE("SonyProtocolSession: ACK before response completes successfully", "[protocol][session]")
 {
-    FakeTransport fake;
+    sony::test::ReplyingFakeTransport fake;
     SonyProtocolSession session(&fake);
     session.connect("11:22:33:44:55:66");
     REQUIRE(session.isConnected());
@@ -49,8 +50,7 @@ TEST_CASE("SonyProtocolSession: ACK before response completes successfully", "[p
     SonyFrame ack = makeAckFrame(0);
     SonyFrame response = makeDataFrame(1, {0x02, 0x02, 0x50});
 
-    queueFrame(fake, ack);
-    queueFrame(fake, response);
+    fake.queueReply({ack, response});
 
     SonyFrame result = session.sendAndAwaitResponse(request, 0x02, 0x02, std::chrono::milliseconds(1000));
     REQUIRE(result.type == DataType::DataMdr);
@@ -65,13 +65,13 @@ TEST_CASE("SonyProtocolSession: ACK before response completes successfully", "[p
 
 TEST_CASE("SonyProtocolSession: response before unrelated notification", "[protocol][session]")
 {
-    FakeTransport fake;
-    SonyProtocolSession session(&fake);
-    session.connect("11:22:33:44:55:66");
-
+    sony::test::ReplyingFakeTransport fake;
     std::vector<SonyFrame> notifications;
     std::mutex notifMtx;
     std::condition_variable notifCv;
+
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
 
     session.onNotification([&](const SonyFrame& frame) {
         std::lock_guard lock(notifMtx);
@@ -84,9 +84,7 @@ TEST_CASE("SonyProtocolSession: response before unrelated notification", "[proto
     SonyFrame response = makeDataFrame(1, {0x02, 0x02, 0x50});
     SonyFrame unrelatedNotif = makeDataFrame(0, {0x04, 0x01, 0x10});
 
-    queueFrame(fake, ack);
-    queueFrame(fake, response);
-    queueFrame(fake, unrelatedNotif);
+    fake.queueReply({ack, response, unrelatedNotif});
 
     SonyFrame result = session.sendAndAwaitResponse(request, 0x02, 0x02, std::chrono::milliseconds(1000));
     REQUIRE(result.payload == std::vector<uint8_t>{0x02, 0x02, 0x50});
@@ -102,13 +100,13 @@ TEST_CASE("SonyProtocolSession: response before unrelated notification", "[proto
 
 TEST_CASE("SonyProtocolSession: notification between ACK and response", "[protocol][session]")
 {
-    FakeTransport fake;
-    SonyProtocolSession session(&fake);
-    session.connect("11:22:33:44:55:66");
-
+    sony::test::ReplyingFakeTransport fake;
     std::vector<SonyFrame> notifications;
     std::mutex notifMtx;
     std::condition_variable notifCv;
+
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
 
     session.onNotification([&](const SonyFrame& frame) {
         std::lock_guard lock(notifMtx);
@@ -121,9 +119,7 @@ TEST_CASE("SonyProtocolSession: notification between ACK and response", "[protoc
     SonyFrame notif = makeDataFrame(1, {0x09, 0x01, 0x99});
     SonyFrame response = makeDataFrame(0, {0x02, 0x02, 0x88});
 
-    queueFrame(fake, ack);
-    queueFrame(fake, notif);
-    queueFrame(fake, response);
+    fake.queueReply({ack, notif, response});
 
     SonyFrame result = session.sendAndAwaitResponse(request, 0x02, 0x02, std::chrono::milliseconds(1000));
     REQUIRE(result.payload == std::vector<uint8_t>{0x02, 0x02, 0x88});
