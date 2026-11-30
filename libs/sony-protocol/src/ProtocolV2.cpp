@@ -253,17 +253,21 @@ void ProtocolV2::setDsee(bool enabled) {
 }
 
 std::string ProtocolV2::getFirmwareVersion() {
-    // GET: 04 02 -> RET: 05 02 <ascii version...>
+    // GET: 04 02 -> RET: 05 02 <length> <version bytes>
     auto resp = _session.sendAndAwaitResponse(
         SonyFrame{ .type = DataType::DataMdr, .payload = {0x04, 0x02} },
         0x05,
-        -1,
+        0x02,
         std::chrono::milliseconds(1000)
     );
-    if (resp.payload.size() > 3) {
-        return std::string(resp.payload.begin() + 3, resp.payload.end());
+    const auto& payload = resp.payload;
+    if (payload.size() <= 3 || payload[2] != payload.size() - 3 ||
+        !std::all_of(payload.begin() + 3, payload.end(), [](uint8_t byte) {
+            return byte >= 0x21 && byte <= 0x7e;
+        })) {
+        throw SonyException(SonyErrorCode::InvalidResponse, "Invalid V2 firmware version response");
     }
-    return "";
+    return std::string(payload.begin() + 3, payload.end());
 }
 
 std::string ProtocolV2::getCodec() {

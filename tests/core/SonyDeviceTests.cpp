@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "../protocol/ReplyingFakeTransport.h"
 #include "sony/core/SonyDevice.h"
 #include "sony/protocol/FrameCodec.h"
@@ -277,6 +278,28 @@ TEST_CASE("WH-CH520 validates the V2 service and only queries its single battery
         REQUIRE(transport->sentFrames().size() == 4);
         CHECK(FrameCodec::decode(transport->sentFrames()[2]).payload ==
               std::vector<uint8_t>{0x22, 0x00});
+    }
+    SECTION("Firmware metadata is optional and leaves battery and connection intact") {
+        const int responseLength = GENERATE(0, 5, 6);
+        const bool valid = responseLength == 5;
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 70, 0}}});
+        dev.connect(address, "WH-CH520");
+        if (responseLength == 0) {
+            transport->queueReply({ackFirst});
+        } else {
+            transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1,
+                .payload = {0x05, 0x02, static_cast<uint8_t>(responseLength), '1', '.', '0', '.', '6'}}});
+        }
+        for (int step = 0; step <= 4; ++step) dev.refreshSettingsStep();
+        const auto state = dev.state();
+        CHECK(dev.isConnected());
+        CHECK(state.battery.main == 70);
+        CHECK(state.firmware == (valid ? "1.0.6" : ""));
+        CHECK(state.features.at("firmware").availability == (valid ? "valid" : "unknown"));
+        REQUIRE(transport->sentFrames().size() == (responseLength == 0 ? 5 : 6));
+        CHECK(FrameCodec::decode(transport->sentFrames()[4]).payload == std::vector<uint8_t>{0x04, 0x02});
     }
     SECTION("An out-of-range battery response leaves the value unknown") {
         transport->queueReply({ackFirst, handshake});

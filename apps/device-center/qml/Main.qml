@@ -914,6 +914,7 @@ ApplicationWindow {
                         Repeater {
                             model: [
                                 { k: "Codec", v: controller.codec },
+                                { k: "Firmware", v: controller.firmware || "Unknown" },
                                 { k: "Battery", v: controller.batteryLevel >= 0 ? controller.batteryLevel + "%" : "Unknown" },
                                 { k: "Mode", v: controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "ANC"
                                               : controller.noiseControlMode === "ambient" ? "Ambient" : "Off" }
