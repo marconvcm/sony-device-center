@@ -223,7 +223,7 @@ TEST_CASE("SonyDevice unsolicited notification dispatch", "[core][device]") {
     dev.disconnect();
 }
 
-TEST_CASE("WH-CH520 validates the V2 service and only queries its single battery", "[core][ch520]") {
+TEST_CASE("WH-CH520 validates V2 and confirms settings from device replies", "[core][ch520]") {
     class Ch520Transport : public sony::test::ReplyingFakeTransport {
     public:
         bool v2 = true;
@@ -319,6 +319,58 @@ TEST_CASE("WH-CH520 validates the V2 service and only queries its single battery
         CHECK(state.features.at("codec").availability == (codec ? "valid" : "unknown"));
         REQUIRE(transport->sentFrames().size() == 6);
         CHECK(FrameCodec::decode(transport->sentFrames()[4]).payload == std::vector<uint8_t>{0x12, 0x02});
+    }
+    SECTION("Equalizer displays the device readback after writing a preset") {
+        const bool accepted = GENERATE(true, false);
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 70, 0}}});
+        dev.connect(address, "WH-CH520");
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1,
+            .payload = {0x57, 0, 0, 6, 10, 10, 10, 10, 10, 10}}});
+        dev.refreshEqualizer();
+        transport->queueReply({ackSecond});
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 0,
+            .payload = {0x57, 0, static_cast<uint8_t>(accepted ? 0x16 : 0), 6, 10, 10, 10, 10, 10, 10}}});
+        if (accepted) CHECK_NOTHROW(dev.setEqualizerPreset(0x16));
+        else CHECK_THROWS_AS(dev.setEqualizerPreset(0x16), SonyException);
+        CHECK(dev.state().equalizer.preset == (accepted ? 0x16 : 0));
+        CHECK(dev.state().battery.main == 70);
+        CHECK(FrameCodec::decode(transport->sentFrames()[6]).payload == std::vector<uint8_t>{0x58, 0, 0x16, 0});
+    }
+    SECTION("Custom equalizer requires a valid five-band layout and verifies Clear Bass") {
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 70, 0}}});
+        dev.connect(address, "WH-CH520");
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1,
+            .payload = {0x57, 0, 0, 6, 10, 10, 10, 10, 10, 10}}});
+        dev.refreshEqualizer();
+        CHECK_THROWS_AS(dev.setEqualizerCustom(2, {1, 0}), SonyException);
+        transport->queueReply({ackSecond});
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 0,
+            .payload = {0x57, 0, 0xa0, 6, 12, 11, 10, 10, 10, 10}}});
+        CHECK_NOTHROW(dev.setEqualizerCustom(2, {1, 0, 0, 0, 0}));
+        CHECK(dev.state().equalizer.clearBass == 2);
+        CHECK(dev.state().equalizer.bands == std::vector<int>{1, 0, 0, 0, 0});
+    }
+    SECTION("DSEE reports the setting returned by the device after a write") {
+        const bool accepted = GENERATE(true, false);
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 70, 0}}});
+        dev.connect(address, "WH-CH520");
+        CHECK_THROWS_AS(dev.setDsee(true), SonyException);
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1, .payload = {0xe7, 1, 0}}});
+        dev.refreshDsee();
+        transport->queueReply({ackSecond});
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 0,
+            .payload = {0xe7, 1, static_cast<uint8_t>(accepted)}}});
+        if (accepted) CHECK_NOTHROW(dev.setDsee(true));
+        else CHECK_THROWS_AS(dev.setDsee(true), SonyException);
+        CHECK(dev.state().dsee == accepted);
+        CHECK(dev.state().battery.main == 70);
+        CHECK(FrameCodec::decode(transport->sentFrames()[6]).payload == std::vector<uint8_t>{0xe8, 1, 1});
     }
     SECTION("An out-of-range battery response leaves the value unknown") {
         transport->queueReply({ackFirst, handshake});

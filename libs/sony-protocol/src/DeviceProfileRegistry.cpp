@@ -191,7 +191,10 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
         DeviceProfile{
             .model = SonyModel::WHCH520,
             .protocol = SonyProtocolVersion::V2,
-            .capabilities = DeviceCapabilities{.battery = true, .firmwareInfo = true, .codecInfo = true}
+            .capabilities = DeviceCapabilities{
+                .battery = true, .equalizer = true, .clearBass = true,
+                .dsee = true, .firmwareInfo = true, .codecInfo = true
+            }
         },
         // WH-CH720N (V2 protocol, over-ear, EQ, DSEE, multipoint)
         DeviceProfile{

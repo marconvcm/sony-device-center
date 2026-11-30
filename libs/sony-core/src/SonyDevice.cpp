@@ -3,6 +3,7 @@
 #include "sony/protocol/ProtocolV1.h"
 #include "sony/protocol/ProtocolV2.h"
 #include "sony/transport/Logger.h"
+#include <algorithm>
 
 namespace sony::core {
 
@@ -184,6 +185,7 @@ void SonyDevice::_onNotification(const protocol::SonyFrame& frame) {
 
 void SonyDevice::refreshAll() {
     refreshBattery();
+    if (_profile.model == protocol::SonyModel::WHCH520) return;
     refreshNoiseControl();
     refreshEqualizer();
     refreshDsee();
@@ -295,8 +297,17 @@ void SonyDevice::setAmbient(int level, bool focusOnVoice) {
 void SonyDevice::setEqualizerPreset(int preset) {
     if (preset < 0 || preset > 255) return;
     if (!_protocol) return;
-    if (_profile.model == protocol::SonyModel::WHCH520)
-        throw SonyException(SonyErrorCode::Unsupported, "Equalizer control is unavailable for WH-CH520");
+    if (_profile.model == protocol::SonyModel::WHCH520) {
+        if (state().features.at("equalizer").availability != "valid")
+            throw SonyException(SonyErrorCode::Unsupported, "WH-CH520 has not reported its equalizer setting");
+        _protocol->setEqualizerPreset(preset);
+        refreshEqualizer();
+        const auto current = state();
+        if (current.features.at("equalizer").availability != "valid" || !(current.equalizer.preset == preset)) {
+            throw SonyException(SonyErrorCode::InvalidResponse, "WH-CH520 did not confirm the equalizer change");
+        }
+        return;
+    }
     _protocol->setEqualizerPreset(preset);
     {
         std::lock_guard lock(_stateMutex);
@@ -309,8 +320,21 @@ void SonyDevice::setEqualizerPreset(int preset) {
 
 void SonyDevice::setEqualizerCustom(int clearBass, const std::vector<int>& bands) {
     if (!_protocol) return;
-    if (_profile.model == protocol::SonyModel::WHCH520)
-        throw SonyException(SonyErrorCode::Unsupported, "Equalizer control is unavailable for WH-CH520");
+    if (_profile.model == protocol::SonyModel::WHCH520) {
+        if (state().features.at("equalizer").availability != "valid")
+            throw SonyException(SonyErrorCode::Unsupported, "WH-CH520 has not reported its equalizer setting");
+        if (bands.size() != 5 || clearBass < -10 || clearBass > 10 ||
+            !std::all_of(bands.begin(), bands.end(), [](int value) { return value >= -10 && value <= 10; })) {
+            throw SonyException(SonyErrorCode::InvalidResponse, "WH-CH520 requires five EQ bands and values in -10..10");
+        }
+        _protocol->setEqualizerCustom(clearBass, bands);
+        refreshEqualizer();
+        const auto current = state();
+        if (current.features.at("equalizer").availability != "valid" || !(current.equalizer.preset == 0xa0 && current.equalizer.clearBass == clearBass && current.equalizer.bands == bands)) {
+            throw SonyException(SonyErrorCode::InvalidResponse, "WH-CH520 did not confirm the equalizer change");
+        }
+        return;
+    }
     _protocol->setEqualizerCustom(clearBass, bands);
     {
         std::lock_guard lock(_stateMutex);
@@ -325,8 +349,17 @@ void SonyDevice::setEqualizerCustom(int clearBass, const std::vector<int>& bands
 
 void SonyDevice::setDsee(bool enabled) {
     if (!_protocol) return;
-    if (_profile.model == protocol::SonyModel::WHCH520)
-        throw SonyException(SonyErrorCode::Unsupported, "DSEE control is unavailable for WH-CH520");
+    if (_profile.model == protocol::SonyModel::WHCH520) {
+        if (state().features.at("dsee").availability != "valid")
+            throw SonyException(SonyErrorCode::Unsupported, "WH-CH520 has not reported its dsee setting");
+        _protocol->setDsee(enabled);
+        refreshDsee();
+        const auto current = state();
+        if (current.features.at("dsee").availability != "valid" || !(current.dsee == enabled)) {
+            throw SonyException(SonyErrorCode::InvalidResponse, "WH-CH520 did not confirm the dsee change");
+        }
+        return;
+    }
     _protocol->setDsee(enabled);
     {
         std::lock_guard lock(_stateMutex);
@@ -389,10 +422,11 @@ void SonyDevice::refreshSettingsStep() {
     if (!_protocol || !isConnected()) return;
     // Nine steps, each scheduled separately. Optional features are never probed
     // on profiles that don't advertise them.
-    const auto step = _refreshStep++ % 9;
+    const bool isCh520 = _profile.model == protocol::SonyModel::WHCH520;
+    const auto step = _refreshStep++ % (isCh520 ? 10 : 9);
     if (step == 0) { refreshNoiseControl(); return; }
-    if (step == 1) { refreshEqualizer(); return; }
-    if (step == 2) { refreshDsee(); return; }
+    if (step == (isCh520 ? 8 : 1)) { refreshEqualizer(); return; }
+    if (step == (isCh520 ? 9 : 2)) { refreshDsee(); return; }
     std::string feature;
     try {
         if (step == 3 && _capabilities.codecInfo) {

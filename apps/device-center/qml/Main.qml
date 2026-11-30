@@ -1608,7 +1608,7 @@ ApplicationWindow {
 
                         Repeater {
                             model: [
-                                { key: "dsee",     title: "DSEE Extreme",    desc: "AI restores the highs that compression threw away", glyph: window.icons.sparkle },
+                                { key: "dsee",     title: "DSEE",    desc: "Upscales compressed audio", glyph: window.icons.sparkle },
                                 { key: "speak",    title: "Speak-to-Chat",   desc: "Pauses playback and opens ambient when you talk",   glyph: window.icons.mic },
                                 { key: "adaptive", title: "Adaptive Volume", desc: "Balances level against your surroundings",          glyph: window.icons.sliders }
                             ]

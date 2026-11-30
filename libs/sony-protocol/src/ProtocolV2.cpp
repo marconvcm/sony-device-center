@@ -168,6 +168,10 @@ EqualizerState ProtocolV2::getEqualizer() {
     const size_t count = resp.payload[3];
     if (resp.payload.size() < 4 + count)
         throw SonyException(SonyErrorCode::InvalidResponse, "Truncated equalizer response");
+    if (_requireV2Handshake && (count != 6 || resp.payload.size() != 10 ||
+        !std::all_of(resp.payload.begin() + 4, resp.payload.end(), [](uint8_t value) { return value <= 20; }))) {
+        throw SonyException(SonyErrorCode::InvalidResponse, "WH-CH520 equalizer layout not recognized");
+    }
     if (_tenBandEqualizer) {
         // <preset> 0a <b1..b10>, raw units, no bias.
         state.clearBass = 0;
@@ -236,10 +240,11 @@ bool ProtocolV2::getDsee() {
         0x01,
         std::chrono::milliseconds(1000)
     );
-    if (resp.payload.size() >= 3) {
+    if (resp.payload.size() >= 3 &&
+        (!_requireV2Handshake || (resp.payload.size() == 3 && resp.payload[2] <= 1))) {
         return resp.payload[2] != 0;
     }
-    throw SonyException(SonyErrorCode::InvalidResponse, "Incomplete Dsee response");
+    throw SonyException(SonyErrorCode::InvalidResponse, "Invalid DSEE response");
 }
 
 void ProtocolV2::setDsee(bool enabled) {
