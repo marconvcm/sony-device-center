@@ -275,13 +275,13 @@ std::string ProtocolV2::getCodec() {
     auto resp = _session.sendAndAwaitResponse(
         SonyFrame{ .type = DataType::DataMdr, .payload = {0x12, 0x02} },
         0x13,
-        -1,
+        0x02,
         std::chrono::milliseconds(1000)
     );
-    if (resp.payload.size() >= 3) {
-        return codecName(resp.payload[2]);
+    if (resp.payload.size() != 3) {
+        throw SonyException(SonyErrorCode::InvalidResponse, "Invalid V2 audio codec response");
     }
-    return "";
+    return codecName(resp.payload[2]);
 }
 
 int ProtocolV2::getAutoPowerOff() {

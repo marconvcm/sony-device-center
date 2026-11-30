@@ -286,20 +286,39 @@ TEST_CASE("WH-CH520 validates the V2 service and only queries its single battery
         transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
                                           .payload = {0x23, 0x00, 70, 0}}});
         dev.connect(address, "WH-CH520");
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1, .payload = {0x13, 0x02, 0x01}}});
         if (responseLength == 0) {
-            transport->queueReply({ackFirst});
+            transport->queueReply({ackSecond});
         } else {
-            transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1,
+            transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
                 .payload = {0x05, 0x02, static_cast<uint8_t>(responseLength), '1', '.', '0', '.', '6'}}});
         }
         for (int step = 0; step <= 4; ++step) dev.refreshSettingsStep();
         const auto state = dev.state();
         CHECK(dev.isConnected());
         CHECK(state.battery.main == 70);
+        CHECK(state.codec == "SBC");
         CHECK(state.firmware == (valid ? "1.0.6" : ""));
         CHECK(state.features.at("firmware").availability == (valid ? "valid" : "unknown"));
-        REQUIRE(transport->sentFrames().size() == (responseLength == 0 ? 5 : 6));
-        CHECK(FrameCodec::decode(transport->sentFrames()[4]).payload == std::vector<uint8_t>{0x04, 0x02});
+        REQUIRE(transport->sentFrames().size() == (responseLength == 0 ? 7 : 8));
+        CHECK(FrameCodec::decode(transport->sentFrames()[6]).payload == std::vector<uint8_t>{0x04, 0x02});
+    }
+    SECTION("The active codec is read from the V2 audio status") {
+        const auto codec = GENERATE(0x00, 0x01, 0x02);
+        transport->queueReply({ackFirst, handshake});
+        transport->queueReply({ackSecond, {.type = DataType::DataMdr, .sequence = 0,
+                                          .payload = {0x23, 0x00, 70, 0}}});
+        dev.connect(address, "WH-CH520");
+        transport->queueReply({ackFirst, {.type = DataType::DataMdr, .sequence = 1,
+            .payload = {0x13, 0x02, static_cast<uint8_t>(codec)}}});
+        for (int step = 0; step <= 3; ++step) dev.refreshSettingsStep();
+        const auto state = dev.state();
+        CHECK(dev.isConnected());
+        CHECK(state.battery.main == 70);
+        CHECK(state.codec == (codec == 1 ? "SBC" : codec == 2 ? "AAC" : ""));
+        CHECK(state.features.at("codec").availability == (codec ? "valid" : "unknown"));
+        REQUIRE(transport->sentFrames().size() == 6);
+        CHECK(FrameCodec::decode(transport->sentFrames()[4]).payload == std::vector<uint8_t>{0x12, 0x02});
     }
     SECTION("An out-of-range battery response leaves the value unknown") {
         transport->queueReply({ackFirst, handshake});
