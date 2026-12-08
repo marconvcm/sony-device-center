@@ -304,6 +304,14 @@ void ProtocolV1::setAdaptiveVolume(bool /*enabled*/) {
     throw SonyException(SonyErrorCode::Unsupported, "Adaptive Volume is not supported on Protocol V1");
 }
 
+ListeningModeState ProtocolV1::getListeningMode() {
+    throw SonyException(SonyErrorCode::Unsupported, "Listening Mode is not supported on Protocol V1");
+}
+
+void ProtocolV1::setListeningMode(const ListeningModeState& /*state*/) {
+    throw SonyException(SonyErrorCode::Unsupported, "Listening Mode is not supported on Protocol V1");
+}
+
 void ProtocolV1::setVpt(int preset) {
     // VPT_SET_PARAM (72), VPT (1), preset
     std::vector<uint8_t> payload = {

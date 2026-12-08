@@ -12,6 +12,34 @@ int integer(const Json& params, const char* name, int lo, int hi) {
     return v.get<int>();
 }
 void supported(bool yes) { if (!yes) throw SonyException(SonyErrorCode::Unsupported, "Feature not supported by this device"); }
+const char* listeningModeToString(protocol::ListeningMode mode) {
+    switch (mode) {
+        case protocol::ListeningMode::BackgroundMusic: return "background";
+        case protocol::ListeningMode::Cinema:          return "cinema";
+        case protocol::ListeningMode::Standard:
+        default:                                       return "standard";
+    }
+}
+std::optional<protocol::ListeningMode> listeningModeFromString(std::string_view s) {
+    if (s == "standard") return protocol::ListeningMode::Standard;
+    if (s == "background") return protocol::ListeningMode::BackgroundMusic;
+    if (s == "cinema") return protocol::ListeningMode::Cinema;
+    return std::nullopt;
+}
+const char* roomSizeToString(protocol::BackgroundMusicRoomSize roomSize) {
+    switch (roomSize) {
+        case protocol::BackgroundMusicRoomSize::Medium: return "medium";
+        case protocol::BackgroundMusicRoomSize::Large:  return "large";
+        case protocol::BackgroundMusicRoomSize::Small:
+        default:                                        return "small";
+    }
+}
+std::optional<protocol::BackgroundMusicRoomSize> roomSizeFromString(std::string_view s) {
+    if (s == "small") return protocol::BackgroundMusicRoomSize::Small;
+    if (s == "medium") return protocol::BackgroundMusicRoomSize::Medium;
+    if (s == "large") return protocol::BackgroundMusicRoomSize::Large;
+    return std::nullopt;
+}
 }
 Json JsonProtocol::snapshot(IDeviceService& service) {
     const bool connected = service.isConnected();
@@ -30,13 +58,20 @@ Json JsonProtocol::snapshot(IDeviceService& service) {
         {"capabilities", {{"anc", c.noiseCancelling}, {"ambient", c.ambientSound}, {"focusOnVoice", c.focusOnVoice},
             {"equalizer", c.equalizer}, {"clearBass", c.clearBass}, {"tenBandEqualizer", c.tenBandEqualizer},
             {"dsee", c.dsee}, {"battery", c.battery},
-            {"speakToChat", c.speakToChat}, {"adaptiveVolume", c.adaptiveVolume}, {"autoPowerOff", c.autoPowerOff}}},
+            {"speakToChat", c.speakToChat}, {"adaptiveVolume", c.adaptiveVolume}, {"autoPowerOff", c.autoPowerOff},
+            {"listeningMode", c.listeningMode}}},
         {"features", features},
         {"battery", {{"main", optional(s->battery.main)}, {"left", optional(s->battery.left)}, {"right", optional(s->battery.right)},
             {"case", optional(s->battery.caseBattery)}, {"charging", s->battery.charging}}},
         {"noiseControl", {{"mode", s->noiseControl.mode == protocol::NoiseControlMode::NoiseCancelling ? "cancelling" :
             s->noiseControl.mode == protocol::NoiseControlMode::Ambient ? "ambient" : "off"},
             {"ambientLevel", s->noiseControl.ambientLevel}, {"focusOnVoice", s->noiseControl.focusOnVoice}}},
+        {"listeningMode", {{"mode", listeningModeToString(s->listeningMode.mode)},
+            {"roomSize", roomSizeToString(s->listeningMode.roomSize)},
+            {"bgmAvailable", s->listeningMode.bgmAvailable},
+            {"cinemaAvailable", s->listeningMode.cinemaAvailable},
+            {"bgmUnavailableReason", s->listeningMode.bgmUnavailableReason},
+            {"cinemaUnavailableReason", s->listeningMode.cinemaUnavailableReason}}},
         {"equalizer", {{"preset", s->equalizer.preset}, {"presetName", protocol::equalizerPresetName(s->equalizer.preset)},
             {"clearBass", s->equalizer.clearBass}, {"bands", s->equalizer.bands}}},
         {"dsee", s->dsee}, {"speakToChat", s->speakToChat}, {"adaptiveVolume", s->adaptiveVolume},
@@ -107,6 +142,26 @@ Json JsonProtocol::execute(const Json& request, IDeviceService& service) {
             else if (method == "speakToChat") { supported(c.speakToChat); dev->setSpeakToChat(params.at("enabled").get<bool>()); }
             else if (method == "adaptiveVolume") { supported(c.adaptiveVolume); dev->setAdaptiveVolume(params.at("enabled").get<bool>()); }
             else if (method == "autoPowerOff") { supported(c.autoPowerOff); dev->setAutoPowerOff(integer(params, "index", 0, 5)); }
+            else if (method == "listeningMode") {
+                supported(c.listeningMode);
+                const auto modeStr = params.at("mode").get<std::string>();
+                const auto mode = listeningModeFromString(modeStr);
+                if (!mode.has_value()) {
+                    throw std::invalid_argument("Unknown listening mode: " + modeStr);
+                }
+                auto roomSize = dev->snapshot()->listeningMode.roomSize;
+                if (params.contains("roomSize") && !params["roomSize"].is_null()) {
+                    const auto roomStr = params.at("roomSize").get<std::string>();
+                    if (!roomStr.empty()) {
+                        const auto parsedRoom = roomSizeFromString(roomStr);
+                        if (!parsedRoom.has_value()) {
+                            throw std::invalid_argument("Unknown listening room size: " + roomStr);
+                        }
+                        roomSize = *parsedRoom;
+                    }
+                }
+                dev->setListeningMode(*mode, roomSize);
+            }
             else throw std::invalid_argument("Unknown method: " + method);
             data = snapshot(service);
         }

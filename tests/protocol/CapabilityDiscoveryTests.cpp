@@ -102,6 +102,7 @@ TEST_CASE("CapabilityCache: persistence to file", "[protocol][capabilities]")
         caps.battery = true;
         caps.equalizer = true;
         caps.dsee = true;
+        caps.listeningMode = true;
 
         cache.put("WH-1000XM5@2.0.1", caps);
         REQUIRE(cache.saveToFile(tempPath));
@@ -116,6 +117,7 @@ TEST_CASE("CapabilityCache: persistence to file", "[protocol][capabilities]")
         REQUIRE(retrieved->equalizer == true);
         REQUIRE(retrieved->dsee == true);
         REQUIRE(retrieved->speakToChat == false);
+        REQUIRE(retrieved->listeningMode == true);
     }
 
     std::filesystem::remove(tempPath);

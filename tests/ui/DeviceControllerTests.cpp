@@ -165,6 +165,46 @@ private slots:
         controller.reset();
         QCoreApplication::processEvents();
     }
+    void xm6ListeningModes() {
+        auto transport = std::make_shared<ReplyTransport>();
+        auto service = std::make_shared<core::DeviceService>(transport);
+        service->connect(transport::DeviceAddress("11:22:33:44:55:66"), "WH-1000XM6");
+        DeviceCenterController controller(nullptr, service);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 2000);
+        QVERIFY(controller.hasListeningMode());
+        QCOMPARE(controller.listeningMode(), QString("standard"));
+        QCOMPARE(controller.listeningRoomSize(), QString("small"));
+
+        controller.setListeningMode("cinema");
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 2000);
+        QVERIFY2(controller.lastError().isEmpty(), qPrintable(controller.lastError()));
+        QCOMPARE(controller.listeningMode(), QString("cinema"));
+
+        controller.setListeningMode("background", "large");
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 2000);
+        QVERIFY2(controller.lastError().isEmpty(), qPrintable(controller.lastError()));
+        QCOMPARE(controller.listeningMode(), QString("background"));
+        QCOMPARE(controller.listeningRoomSize(), QString("large"));
+
+        transport->notify({0xe9, 0x03, 0x01, 0x01});
+        QTRY_COMPARE_WITH_TIMEOUT(controller.listeningMode(), QString("standard"), 1000);
+        QCOMPARE(controller.listeningRoomSize(), QString("medium"));
+
+        transport->bgmAvailable = false;
+        transport->notify({0xe5, 0x09, 0x01, 0x01, 0x06});
+        QTRY_COMPARE_WITH_TIMEOUT(controller.bgmAvailable(), false, 1000);
+        QCOMPARE(controller.bgmUnavailableReason(), QString("voice_assistant"));
+
+        const size_t sentBefore = transport->sentFrames().size();
+        controller.setListeningMode("background", "small");
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 2000);
+        QVERIFY(!controller.lastError().isEmpty());
+        QCOMPARE(controller.listeningMode(), QString("standard"));
+        for (size_t i = sentBefore; i < transport->sentFrames().size(); ++i) {
+            const auto payload = protocol::FrameCodec::decode(transport->sentFrames()[i]).payload;
+            if (!payload.empty()) QVERIFY(payload[0] != 0xe8);
+        }
+    }
 };
 QTEST_GUILESS_MAIN(DeviceControllerTests)
 #include "DeviceControllerTests.moc"

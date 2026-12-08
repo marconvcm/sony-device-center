@@ -56,7 +56,8 @@ void SonyDevice::connect(const transport::DeviceAddress& address, std::string_vi
         for (const auto& [name, supported] : std::initializer_list<std::pair<std::string, bool>>{
             {"battery",c.battery},{"noiseControl",c.noiseCancelling || c.ambientSound},
             {"equalizer",c.equalizer},{"dsee",c.dsee},{"codec",c.codecInfo},{"firmware",c.firmwareInfo},
-            {"speakToChat",c.speakToChat},{"adaptiveVolume",c.adaptiveVolume},{"autoPowerOff",c.autoPowerOff}})
+            {"speakToChat",c.speakToChat},{"adaptiveVolume",c.adaptiveVolume},{"autoPowerOff",c.autoPowerOff},
+            {"listeningMode",c.listeningMode}})
             _state.features[name].availability = supported ? "unknown" : "unsupported";
     }
     _transport->connect(address);
@@ -155,13 +156,18 @@ void SonyDevice::_onNotification(const protocol::SonyFrame& frame) {
         if (!_dispatcher.parseNotificationPayload(frame.payload, _state, false)) return;
         const auto opcode = frame.payload[0];
         feature = (opcode == 0x23 || opcode == 0x25) ? "battery" :
-            (opcode == 0x67 || opcode == 0x69) ? "noiseControl" : "equalizer";
+            (opcode == 0x67 || opcode == 0x69) ? "noiseControl" :
+            (opcode == 0xe3 || opcode == 0xe5 || opcode == 0xe7 || opcode == 0xe9) ? "listeningMode" : "equalizer";
         _markSuccess(feature);
+        if (feature == "listeningMode" && _protocol) {
+            _protocol->syncListeningModeState(_state.listeningMode);
+        }
         updated = std::make_shared<const protocol::DeviceState>(_state);
     }
     if (feature == "battery") _dispatcher.dispatch(protocol::BatteryChanged{updated->battery});
     if (feature == "noiseControl") _dispatcher.dispatch(protocol::NoiseControlChanged{updated->noiseControl});
     if (feature == "equalizer") _dispatcher.dispatch(protocol::EqualizerChanged{updated->equalizer});
+    if (feature == "listeningMode") _dispatcher.dispatch(protocol::ListeningModeChanged{updated->listeningMode});
     _dispatcher.dispatch(protocol::DeviceStateChanged{updated});
 }
 
@@ -170,6 +176,7 @@ void SonyDevice::refreshAll() {
     refreshNoiseControl();
     refreshEqualizer();
     refreshDsee();
+    refreshListeningMode();
 }
 
 void SonyDevice::refreshBattery() {
@@ -242,6 +249,24 @@ void SonyDevice::refreshDsee() {
     } catch (const SonyException& ex) {
         _markError("dsee", ex);
         Logger::debug(LogCategory::Device, "refreshDsee error: " + std::string(ex.what()));
+    }
+}
+
+void SonyDevice::refreshListeningMode() {
+    if (!_protocol) return;
+    if (!_capabilities.listeningMode) return;
+    try {
+        auto lm = _protocol->getListeningMode();
+        {
+            std::lock_guard lock(_stateMutex);
+            _state.listeningMode = lm;
+            _markSuccess("listeningMode");
+        }
+        _dispatcher.dispatch(protocol::ListeningModeChanged{lm});
+        _dispatcher.dispatch(protocol::DeviceStateChanged{snapshot()});
+    } catch (const SonyException& ex) {
+        _markError("listeningMode", ex);
+        Logger::debug(LogCategory::Device, "refreshListeningMode error: " + std::string(ex.what()));
     }
 }
 
@@ -344,6 +369,46 @@ void SonyDevice::setAdaptiveVolume(bool enabled) {
     _dispatcher.dispatch(protocol::DeviceStateChanged{snapshot()});
 }
 
+void SonyDevice::setListeningMode(protocol::ListeningMode mode, protocol::BackgroundMusicRoomSize roomSize) {
+    if (!_protocol) return;
+    protocol::ListeningModeState target;
+    {
+        std::lock_guard lock(_stateMutex);
+        target = _state.listeningMode;
+    }
+    target.mode = mode;
+    target.roomSize = roomSize;
+    try {
+        _protocol->setListeningMode(target);
+    } catch (const SonyException& ex) {
+        if (ex.code() == SonyErrorCode::Unsupported) {
+            protocol::ListeningModeState updated;
+            {
+                std::lock_guard lock(_stateMutex);
+                if (mode == protocol::ListeningMode::BackgroundMusic) {
+                    _state.listeningMode.bgmAvailable = false;
+                } else if (mode == protocol::ListeningMode::Cinema) {
+                    _state.listeningMode.cinemaAvailable = false;
+                }
+                updated = _state.listeningMode;
+            }
+            _dispatcher.dispatch(protocol::ListeningModeChanged{updated});
+            _dispatcher.dispatch(protocol::DeviceStateChanged{snapshot()});
+        }
+        throw;
+    }
+    protocol::ListeningModeState updated;
+    {
+        std::lock_guard lock(_stateMutex);
+        _state.listeningMode.mode = mode;
+        _state.listeningMode.roomSize = roomSize;
+        _markSuccess("listeningMode");
+        updated = _state.listeningMode;
+    }
+    _dispatcher.dispatch(protocol::ListeningModeChanged{updated});
+    _dispatcher.dispatch(protocol::DeviceStateChanged{snapshot()});
+}
+
 void SonyDevice::_markSuccess(const std::string& feature) {
     std::lock_guard lock(_stateMutex);
     _state.features[feature] = {"valid", protocol::stateTimestamp(), {}};
@@ -381,6 +446,8 @@ void SonyDevice::refreshSettingsStep() {
         } else if (step == 7 && _capabilities.autoPowerOff) {
             feature = "autoPowerOff"; auto value = _protocol->getAutoPowerOff();
             std::lock_guard lock(_stateMutex); _state.autoPowerOff = value; _markSuccess(feature);
+        } else if (step == 8 && _capabilities.listeningMode) {
+            refreshListeningMode(); return;
         }
     } catch (const SonyException& ex) { if (!feature.empty()) _markError(feature, ex); }
     _dispatcher.dispatch(protocol::DeviceStateChanged{snapshot()});

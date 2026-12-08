@@ -29,6 +29,7 @@ struct DeviceState {
     int autoPowerOff{0};
     bool speakToChat{false};
     bool adaptiveVolume{false};
+    ListeningModeState listeningMode;
 };
 
 using DeviceStateSnapshot = std::shared_ptr<const DeviceState>;

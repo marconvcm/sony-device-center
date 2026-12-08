@@ -47,6 +47,7 @@ public:
     void refreshNoiseControl();
     void refreshEqualizer();
     void refreshDsee();
+    void refreshListeningMode();
     void refreshSettingsStep();
 
     // Control operations
@@ -59,6 +60,7 @@ public:
     void setAutoPowerOff(int index);
     void setSpeakToChat(bool enabled);
     void setAdaptiveVolume(bool enabled);
+    void setListeningMode(protocol::ListeningMode mode, protocol::BackgroundMusicRoomSize roomSize);
 
 private:
     unsigned _refreshStep{0};

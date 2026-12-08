@@ -1,6 +1,7 @@
 #include "sony/protocol/DeviceEventDispatcher.h"
 #include <algorithm>
 #include "NoiseControlCodec.h"
+#include "ListeningModeCodec.h"
 
 namespace sony::protocol {
 
@@ -25,6 +26,13 @@ DeviceEventDispatcher::SubscriptionId DeviceEventDispatcher::onEqualizerChanged(
     return id;
 }
 
+DeviceEventDispatcher::SubscriptionId DeviceEventDispatcher::onListeningModeChanged(ListeningModeHandler handler) {
+    std::lock_guard lock(_mutex);
+    auto id = _nextId++;
+    _listeningModeHandlers[id] = std::move(handler);
+    return id;
+}
+
 DeviceEventDispatcher::SubscriptionId DeviceEventDispatcher::onConnectionChanged(ConnectionHandler handler) {
     std::lock_guard lock(_mutex);
     auto id = _nextId++;
@@ -44,6 +52,7 @@ void DeviceEventDispatcher::removeListener(SubscriptionId id) {
     _batteryHandlers.erase(id);
     _noiseControlHandlers.erase(id);
     _equalizerHandlers.erase(id);
+    _listeningModeHandlers.erase(id);
     _connectionHandlers.erase(id);
     _stateHandlers.erase(id);
 }
@@ -53,6 +62,7 @@ void DeviceEventDispatcher::clear() {
     _batteryHandlers.clear();
     _noiseControlHandlers.clear();
     _equalizerHandlers.clear();
+    _listeningModeHandlers.clear();
     _connectionHandlers.clear();
     _stateHandlers.clear();
 }
@@ -91,6 +101,20 @@ void DeviceEventDispatcher::dispatch(const EqualizerChanged& evt) {
         std::lock_guard lock(_mutex);
         handlers.reserve(_equalizerHandlers.size());
         for (const auto& [id, h] : _equalizerHandlers) {
+            handlers.push_back(h);
+        }
+    }
+    for (const auto& h : handlers) {
+        if (h) h(evt);
+    }
+}
+
+void DeviceEventDispatcher::dispatch(const ListeningModeChanged& evt) {
+    std::vector<ListeningModeHandler> handlers;
+    {
+        std::lock_guard lock(_mutex);
+        handlers.reserve(_listeningModeHandlers.size());
+        for (const auto& [id, h] : _listeningModeHandlers) {
             handlers.push_back(h);
         }
     }
@@ -201,6 +225,57 @@ bool DeviceEventDispatcher::parseNotificationPayload(const std::vector<uint8_t>&
                 }
             }
             if (notify) dispatch(EqualizerChanged{inOutState.equalizer});
+            if (notify) dispatch(DeviceStateChanged{std::make_shared<const DeviceState>(inOutState)});
+            return true;
+        }
+    }
+
+    // Listening Mode param notifications: 0xE7 (RET_PARAM) or 0xE9 (NTFY_PARAM)
+    if ((opcode == 0xE7 || opcode == 0xE9) && payload.size() >= 2) {
+        const uint8_t type = payload[1];
+        if (detail::isBgmInquiredType(type) && payload.size() >= 4) {
+            const bool on = (payload[2] == detail::kAudioValueOn);
+            inOutState.listeningMode.roomSize = detail::decodeRoomSize(payload[3]);
+            if (on) {
+                inOutState.listeningMode.mode = ListeningMode::BackgroundMusic;
+            } else if (inOutState.listeningMode.mode == ListeningMode::BackgroundMusic) {
+                inOutState.listeningMode.mode = ListeningMode::Standard;
+            }
+            if (notify) dispatch(ListeningModeChanged{inOutState.listeningMode});
+            if (notify) dispatch(DeviceStateChanged{std::make_shared<const DeviceState>(inOutState)});
+            return true;
+        }
+        if (type == detail::kAudioInquiredCinema && payload.size() >= 3) {
+            const bool on = (payload[2] == detail::kAudioValueOn);
+            if (on) {
+                inOutState.listeningMode.mode = ListeningMode::Cinema;
+            } else if (inOutState.listeningMode.mode == ListeningMode::Cinema) {
+                inOutState.listeningMode.mode = ListeningMode::Standard;
+            }
+            if (notify) dispatch(ListeningModeChanged{inOutState.listeningMode});
+            if (notify) dispatch(DeviceStateChanged{std::make_shared<const DeviceState>(inOutState)});
+            return true;
+        }
+    }
+
+    // Listening Mode availability status notifications: 0xE3 (RET_STATUS) or 0xE5 (NTFY_STATUS)
+    if ((opcode == 0xE3 || opcode == 0xE5) && payload.size() >= 2) {
+        const uint8_t type = payload[1];
+        if (detail::isBgmInquiredType(type) && payload.size() >= 3) {
+            const bool avail = (payload[2] == detail::kAudioStatusEnable);
+            inOutState.listeningMode.bgmAvailable = avail;
+            inOutState.listeningMode.bgmUnavailableReason = avail
+                ? std::string{}
+                : detail::decodeStatusErrorReason(payload);
+            if (notify) dispatch(ListeningModeChanged{inOutState.listeningMode});
+            if (notify) dispatch(DeviceStateChanged{std::make_shared<const DeviceState>(inOutState)});
+            return true;
+        }
+        if (type == detail::kAudioInquiredCinema && payload.size() >= 3) {
+            const bool avail = (payload[2] == detail::kAudioStatusEnable);
+            inOutState.listeningMode.cinemaAvailable = avail;
+            inOutState.listeningMode.cinemaUnavailableReason.clear();
+            if (notify) dispatch(ListeningModeChanged{inOutState.listeningMode});
             if (notify) dispatch(DeviceStateChanged{std::make_shared<const DeviceState>(inOutState)});
             return true;
         }

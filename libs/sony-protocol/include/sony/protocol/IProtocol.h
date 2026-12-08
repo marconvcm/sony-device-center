@@ -44,6 +44,10 @@ public:
 
     virtual bool getAdaptiveVolume() = 0;
     virtual void setAdaptiveVolume(bool enabled) = 0;
+
+    virtual ListeningModeState getListeningMode() = 0;
+    virtual void setListeningMode(const ListeningModeState& state) = 0;
+    virtual void syncListeningModeState(const ListeningModeState& /*state*/) {}
 };
 
 } // namespace sony::protocol

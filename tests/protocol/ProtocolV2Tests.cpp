@@ -320,3 +320,167 @@ TEST_CASE("ProtocolV2: WF-1000XM4 collects TWS records after an aggregate reply"
         CHECK_FALSE(state.caseBattery);
     }
 }
+
+TEST_CASE("ProtocolV2: Listening Mode query, error-code fallback, and safety guards", "[protocol][v2][listening]") {
+    SECTION("getListeningMode decodes Standard, Cinema, and Background Music room sizes on WH-1000XM6") {
+        ReplyingFakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV2 v2(session, true, NoiseControlLayout::Wh1000Xm6);
+
+        // WH-1000XM6 queries 0x09 directly: BGM ON (0x00), RoomSize LARGE (0x02), Cinema OFF (0x01), both available (0x00)
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=0},
+            SonyFrame{.type=DataType::DataMdr, .sequence=1, .payload={0xe7, 0x09, 0x00, 0x02}}});
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=1},
+            SonyFrame{.type=DataType::DataMdr, .sequence=0, .payload={0xe7, 0x04, 0x01}}});
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=0},
+            SonyFrame{.type=DataType::DataMdr, .sequence=1, .payload={0xe3, 0x09, 0x00, 0x00}}});
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=1},
+            SonyFrame{.type=DataType::DataMdr, .sequence=0, .payload={0xe3, 0x04, 0x00}}});
+
+        auto st = v2.getListeningMode();
+        CHECK(st.mode == ListeningMode::BackgroundMusic);
+        CHECK(st.roomSize == BackgroundMusicRoomSize::Large);
+        CHECK(st.bgmAvailable);
+        CHECK(st.cinemaAvailable);
+    }
+
+    SECTION("getListeningMode falls back to 0x09 BGM_MODE_AND_ERRORCODE and parses blockers") {
+        ReplyingFakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV2 v2(session, true, NoiseControlLayout::Standard);
+
+        // 0x03 times out (ACK only), then 0x09 replies Standard (0x01) + Small (0x00)
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=0}});
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=1},
+            SonyFrame{.type=DataType::DataMdr, .sequence=0, .payload={0xe7, 0x09, 0x01, 0x00}}});
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=0},
+            SonyFrame{.type=DataType::DataMdr, .sequence=1, .payload={0xe7, 0x04, 0x00}}});
+        // BGM status: DISABLE (0x01), 1 error: VOICE_UI_SONY (0x06)
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=1},
+            SonyFrame{.type=DataType::DataMdr, .sequence=0, .payload={0xe3, 0x09, 0x01, 0x01, 0x06}}});
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=0},
+            SonyFrame{.type=DataType::DataMdr, .sequence=1, .payload={0xe3, 0x04, 0x00}}});
+
+        auto st = v2.getListeningMode();
+        CHECK(st.mode == ListeningMode::Cinema);
+        CHECK(st.roomSize == BackgroundMusicRoomSize::Small);
+        CHECK_FALSE(st.bgmAvailable);
+        CHECK(st.bgmUnavailableReason == "voice_assistant");
+        CHECK(st.cinemaAvailable);
+    }
+
+    SECTION("setListeningMode switches Standard -> Cinema -> BGM -> Standard cleanly") {
+        ReplyingFakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV2 v2(session, true, NoiseControlLayout::Wh1000Xm6);
+        v2.syncListeningModeState(ListeningModeState{
+            .mode = ListeningMode::Standard,
+            .roomSize = BackgroundMusicRoomSize::Small,
+            .bgmAvailable = true,
+            .cinemaAvailable = true
+        });
+
+        // 1. Standard -> Cinema: checks 0xE2 0x04, then sends 0xE8 0x04 0x00 (does NOT send BGM OFF)
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=0},
+            SonyFrame{.type=DataType::DataMdr, .sequence=1, .payload={0xe3, 0x04, 0x00}}});
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=1}});
+        v2.setListeningMode({.mode = ListeningMode::Cinema});
+
+        // 2. Cinema -> BGM (Large): checks 0xE2 0x09, sends Cinema OFF (0xE8 0x04 0x01), then BGM ON Large (0xE8 0x09 0x00 0x02)
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=0},
+            SonyFrame{.type=DataType::DataMdr, .sequence=1, .payload={0xe3, 0x09, 0x00, 0x00}}});
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=1}});
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=0}});
+        v2.setListeningMode({.mode = ListeningMode::BackgroundMusic, .roomSize = BackgroundMusicRoomSize::Large});
+
+        // 3. BGM -> Standard: sends BGM OFF (0xE8 0x09 0x01 0x02) ONLY
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=1}});
+        v2.setListeningMode({.mode = ListeningMode::Standard, .roomSize = BackgroundMusicRoomSize::Large});
+
+        std::vector<std::vector<uint8_t>> sent;
+        for (const auto& raw : fake.sentFrames()) {
+            auto frame = FrameCodec::decode(raw);
+            if (frame.type == DataType::DataMdr) sent.push_back(frame.payload);
+        }
+        REQUIRE(sent.size() == 6);
+        CHECK(sent[0] == std::vector<uint8_t>{0xe2, 0x04});
+        CHECK(sent[1] == std::vector<uint8_t>{0xe8, 0x04, 0x00});
+        CHECK(sent[2] == std::vector<uint8_t>{0xe2, 0x09});
+        CHECK(sent[3] == std::vector<uint8_t>{0xe8, 0x04, 0x01});
+        CHECK(sent[4] == std::vector<uint8_t>{0xe8, 0x09, 0x00, 0x02});
+        CHECK(sent[5] == std::vector<uint8_t>{0xe8, 0x09, 0x01, 0x02});
+    }
+
+    SECTION("setListeningMode refuses unavailable BGM without sending 0xE8 (firmware crash guard)") {
+        ReplyingFakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV2 v2(session, true, NoiseControlLayout::Wh1000Xm6);
+        v2.syncListeningModeState(ListeningModeState{
+            .mode = ListeningMode::Standard,
+            .roomSize = BackgroundMusicRoomSize::Small,
+            .bgmAvailable = true,
+            .cinemaAvailable = true
+        });
+
+        // Pre-flight 0xE2 0x09 reports DISABLE (0x01)
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=0},
+            SonyFrame{.type=DataType::DataMdr, .sequence=1, .payload={0xe3, 0x09, 0x01, 0x01, 0x06}}});
+
+        REQUIRE_THROWS_AS(v2.setListeningMode({.mode = ListeningMode::BackgroundMusic}), SonyException);
+        for (const auto& raw : fake.sentFrames()) {
+            const auto frame = FrameCodec::decode(raw);
+            if (!frame.payload.empty()) {
+                CHECK(frame.payload[0] != 0xe8);
+            }
+        }
+    }
+
+    SECTION("setListeningMode skips redundant 0xE2 checks on room-size updates and no-op selections") {
+        ReplyingFakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV2 v2(session, true, NoiseControlLayout::Wh1000Xm6);
+        v2.syncListeningModeState(ListeningModeState{
+            .mode = ListeningMode::BackgroundMusic,
+            .roomSize = BackgroundMusicRoomSize::Small,
+            .bgmAvailable = true,
+            .cinemaAvailable = true
+        });
+
+        // 1. Room-size change while BGM is already active sends only 0xE8 (no 0xE2)
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=0}});
+        v2.setListeningMode({.mode = ListeningMode::BackgroundMusic, .roomSize = BackgroundMusicRoomSize::Large});
+
+        // 2. Re-selecting the active BGM + room size is a complete no-op
+        v2.setListeningMode({.mode = ListeningMode::BackgroundMusic, .roomSize = BackgroundMusicRoomSize::Large});
+
+        // 3. Switch to Cinema then re-select Cinema (second call is a no-op)
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=1},
+            SonyFrame{.type=DataType::DataMdr, .sequence=0, .payload={0xe3, 0x04, 0x00}}});
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=0}});
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=1}});
+        v2.setListeningMode({.mode = ListeningMode::Cinema});
+        v2.setListeningMode({.mode = ListeningMode::Cinema});
+
+        // 4. Switch to Standard then re-select Standard (second call is a no-op)
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=0}});
+        v2.setListeningMode({.mode = ListeningMode::Standard});
+        v2.setListeningMode({.mode = ListeningMode::Standard});
+
+        std::vector<std::vector<uint8_t>> sent;
+        for (const auto& raw : fake.sentFrames()) {
+            auto frame = FrameCodec::decode(raw);
+            if (frame.type == DataType::DataMdr) sent.push_back(frame.payload);
+        }
+        REQUIRE(sent.size() == 5);
+        CHECK(sent[0] == std::vector<uint8_t>{0xe8, 0x09, 0x00, 0x02});
+        CHECK(sent[1] == std::vector<uint8_t>{0xe2, 0x04});
+        CHECK(sent[2] == std::vector<uint8_t>{0xe8, 0x09, 0x01, 0x02});
+        CHECK(sent[3] == std::vector<uint8_t>{0xe8, 0x04, 0x00});
+        CHECK(sent[4] == std::vector<uint8_t>{0xe8, 0x04, 0x01});
+    }
+}

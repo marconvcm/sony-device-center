@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include "sony/core/IpcProtocol.h"
+#include "sony/core/JsonProtocol.h"
 #include "sony/core/IpcServer.h"
 #include "sony/core/IpcClient.h"
 #include "sony/core/DeviceService.h"
@@ -37,30 +38,37 @@ public:
                     // Auto-respond to known inquiry requests
                     if (!frame.payload.empty()) {
                         uint8_t op = frame.payload[0];
+                        auto sendReply = [&](std::vector<uint8_t> payload) {
+                            queueIncoming(FrameCodec::encode(SonyFrame{
+                                .type = DataType::DataMdr,
+                                .sequence = static_cast<uint8_t>(respSeq++ & 1),
+                                .payload = std::move(payload)
+                            }));
+                        };
                         if (op == 0x22) { // Battery query
-                            queueIncoming(FrameCodec::encode(SonyFrame{
-                                .type = DataType::DataMdr,
-                                .sequence = 1,
-                                .payload = {0x23, 0x00, 85, 0x00}
-                            }));
+                            sendReply({0x23, 0x00, 85, 0x00});
                         } else if (op == 0x66) { // NC query
-                            queueIncoming(FrameCodec::encode(SonyFrame{
-                                .type = DataType::DataMdr,
-                                .sequence = 1,
-                                .payload = {0x67, 0x17, 0x01, 0x01, 0x00, 0x00, 0x00}
-                            }));
+                            sendReply({0x67, 0x17, 0x01, 0x01, 0x00, 0x00, 0x00});
                         } else if (op == 0x56) { // EQ query
-                            queueIncoming(FrameCodec::encode(SonyFrame{
-                                .type = DataType::DataMdr,
-                                .sequence = 1,
-                                .payload = {0x57, 0x00, 0x00, 0x06, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a}
-                            }));
-                        } else if (op == 0xe6) { // DSEE query
-                            queueIncoming(FrameCodec::encode(SonyFrame{
-                                .type = DataType::DataMdr,
-                                .sequence = 1,
-                                .payload = {0xe7, 0x01, 0x00}
-                            }));
+                            sendReply({0x57, 0x00, 0x00, 0x06, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a});
+                        } else if (op == 0xe6 && frame.payload.size() >= 2) {
+                            uint8_t sub = frame.payload[1];
+                            if (sub == 0x01) sendReply({0xe7, 0x01, 0x00});
+                            else if (sub == 0x03 || sub == 0x09) sendReply({0xe7, sub, static_cast<uint8_t>(bgmOn ? 0x00 : 0x01), bgmRoomSize});
+                            else if (sub == 0x04) sendReply({0xe7, 0x04, static_cast<uint8_t>(cinemaOn ? 0x00 : 0x01)});
+                        } else if (op == 0xe2 && frame.payload.size() >= 2) {
+                            uint8_t sub = frame.payload[1];
+                            if (sub == 0x03 || sub == 0x04) {
+                                sendReply({0xe3, sub, 0x00});
+                            }
+                        } else if (op == 0xe8 && frame.payload.size() >= 3) {
+                            uint8_t sub = frame.payload[1];
+                            if ((sub == 0x03 || sub == 0x09) && frame.payload.size() >= 4) {
+                                bgmOn = (frame.payload[2] == 0x00);
+                                bgmRoomSize = frame.payload[3];
+                            } else if (sub == 0x04) {
+                                cinemaOn = (frame.payload[2] == 0x00);
+                            }
                         }
                     }
                 }
@@ -68,6 +76,11 @@ public:
         }
         return res;
     }
+
+    unsigned respSeq{0};
+    bool bgmOn{false};
+    bool cinemaOn{false};
+    uint8_t bgmRoomSize{0x00};
 };
 
 } // namespace
@@ -287,6 +300,40 @@ TEST_CASE("IpcProtocol execution through DeviceService", "[core][ipc]") {
         auto eqGetResp = IpcProtocol::execute(IpcProtocol::parseCommand("eq get"), service);
         CHECK(eqGetResp.success);
         CHECK(eqGetResp.data.find("Clear Bass") == std::string::npos);
+
+        // CLI listening command
+        auto lmGet = IpcProtocol::execute(IpcProtocol::parseCommand("listening get"), service);
+        CHECK(lmGet.success);
+        CHECK(lmGet.data.find("Mode: standard") != std::string::npos);
+
+        auto lmCinema = IpcProtocol::execute(IpcProtocol::parseCommand("listening cinema"), service);
+        CHECK(lmCinema.success);
+        CHECK(service.snapshot()->listeningMode.mode == ListeningMode::Cinema);
+
+        auto lmBgm = IpcProtocol::execute(IpcProtocol::parseCommand("listening background large"), service);
+        CHECK(lmBgm.success);
+        CHECK(service.snapshot()->listeningMode.mode == ListeningMode::BackgroundMusic);
+        CHECK(service.snapshot()->listeningMode.roomSize == BackgroundMusicRoomSize::Large);
+
+        // JSON protocol listeningMode snapshot & command
+        auto snap = JsonProtocol::snapshot(service);
+        CHECK(snap["capabilities"]["listeningMode"] == true);
+        CHECK(snap["listeningMode"]["mode"] == "background");
+        CHECK(snap["listeningMode"]["roomSize"] == "large");
+
+        auto jsonStd = JsonProtocol::execute({
+            {"version", 1}, {"id", 42}, {"method", "listeningMode"},
+            {"params", {{"mode", "standard"}}}
+        }, service);
+        CHECK(jsonStd["ok"] == true);
+        CHECK(jsonStd["data"]["listeningMode"]["mode"] == "standard");
+
+        auto jsonBad = JsonProtocol::execute({
+            {"version", 1}, {"id", 43}, {"method", "listeningMode"},
+            {"params", {{"mode", "invalid_mode"}}}
+        }, service);
+        CHECK(jsonBad["ok"] == false);
+        CHECK(jsonBad["error"]["code"] == "InvalidRequest");
 
         service.disconnect();
     }

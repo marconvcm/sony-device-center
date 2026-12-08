@@ -35,6 +35,8 @@ void printHelp() {
               << "  eq <preset>                Shorthand for eq preset <preset>\n"
               << "  dsee on|off|auto           Toggle DSEE sound enhancement\n"
               << "  apo <0-5>                  Set Auto-Power-Off duration preset index\n"
+              << "  listening [get|standard|background|cinema] [small|medium|large]\n"
+              << "                             Get or set Listening Mode (WH-1000XM6)\n"
               << "  status                     Display connection status\n\n"
               << "Options:\n"
               << "  -s, --socket <path>        Custom Unix domain socket path for sonyd\n"
