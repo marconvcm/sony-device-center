@@ -5,6 +5,7 @@
 #include <QIcon>
 
 #include "DeviceCenterController.h"
+#include "SystemTheme.h"
 
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
@@ -13,6 +14,11 @@ int main(int argc, char *argv[]) {
     // native "Windows" and "macOS" styles Qt picks by default there refuse
     // that (one warning per control, and native-looking widgets), so pin the
     // one style that honours customisation on every platform.
+    //
+    // Colours are not part of the style: Basic paints from the application
+    // palette, which the platform theme fills in. Under Plasma that is
+    // plasma-integration, so the active colour scheme and accent colour reach
+    // Main.qml through its palette and follow changes live.
     QQuickStyle::setStyle("Basic");
     app.setApplicationName("Sony Device Center");
     app.setOrganizationName("SonyBridge");
@@ -28,9 +34,11 @@ int main(int argc, char *argv[]) {
     app.setWindowIcon(QIcon(":/resources/brand/app-icon.png"));
 
     sony::devicecenter::DeviceCenterController controller;
+    sony::devicecenter::SystemTheme systemTheme;
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("controller", &controller);
+    engine.rootContext()->setContextProperty("systemTheme", &systemTheme);
 
     const QUrl url(QStringLiteral("qrc:/qml/Main.qml"));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreated,

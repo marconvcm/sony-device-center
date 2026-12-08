@@ -34,6 +34,8 @@ add_executable(sony-device-center
     include/DeviceCenterController.h
     src/I18nManager.cpp
     include/I18nManager.h
+    src/SystemTheme.cpp
+    include/SystemTheme.h
     qml.qrc
 )
 
@@ -152,6 +154,14 @@ if(BUILD_TESTING)
         target_link_libraries(sony-ui-tests PRIVATE Qt6::Test Qt6::Gui sony-core)
         add_test(NAME "device-controller-worker-integration" COMMAND sony-ui-tests)
         set_tests_properties("device-controller-worker-integration" PROPERTIES TIMEOUT 25)
+
+        add_executable(sony-theme-tests
+            ../../tests/ui/SystemThemeTests.cpp
+            src/SystemTheme.cpp include/SystemTheme.h)
+        target_include_directories(sony-theme-tests PRIVATE include)
+        target_link_libraries(sony-theme-tests PRIVATE Qt6::Test Qt6::Gui)
+        add_test(NAME "system-theme-kdeglobals" COMMAND sony-theme-tests)
+        set_tests_properties("system-theme-kdeglobals" PROPERTIES TIMEOUT 25)
     endif()
 endif()
 
