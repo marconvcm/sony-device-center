@@ -39,23 +39,70 @@ ApplicationWindow {
     // ==========================================================
     // DESIGN TOKENS
     // Every color in this file comes from here. No orphan hex.
+    //
+    // The tokens are derived from the system palette, so the app follows
+    // the desktop: on Plasma that is the active colour scheme (light or
+    // dark, any third-party scheme) and the accent colour, live, with no
+    // restart. SystemPalette reads the application palette directly. The
+    // Basic style would otherwise substitute its own light defaults at
+    // startup, so the roles are also pushed onto the window's palette, which
+    // is what themes popups and any stock control the file does not restyle. Surfaces and lines are blends of the scheme's own window,
+    // view and text colours so they stay in tune with it, and accent
+    // tints keep working through Qt.rgba(window.accent...).
     // ==========================================================
-    readonly property color bg:            "#0A0B0F"
-    readonly property color surface:       "#14161E"
-    readonly property color surfaceHi:     "#1B1E29"
-    readonly property color surfaceSunk:   "#0E1016"
-    readonly property color line:          "#22252F"
-    readonly property color lineHi:        "#2F3341"
+    SystemPalette { id: sys; colorGroup: SystemPalette.Active }
 
-    readonly property color accent:        "#7C5CFF"
-    readonly property color accentSoft:    "#A78BFA"
-    readonly property color ambientWarm:   "#F2A73B"
-    readonly property color success:       "#2DD4A7"
-    readonly property color danger:        "#FF5A5F"
+    palette.window:          sys.window
+    palette.windowText:      sys.windowText
+    palette.base:            sys.base
+    palette.alternateBase:   sys.alternateBase
+    palette.text:            sys.text
+    palette.button:          sys.button
+    palette.buttonText:      sys.buttonText
+    palette.highlight:       sys.highlight
+    palette.highlightedText: sys.highlightedText
+    palette.light:           sys.light
+    palette.midlight:        sys.midlight
+    palette.mid:             sys.mid
+    palette.dark:            sys.dark
+    palette.shadow:          sys.shadow
 
-    readonly property color txt:           "#F4F6FA"
-    readonly property color txtDim:        "#98A1B2"
-    readonly property color txtFaint:      "#5C6473"
+    readonly property bool isDark: sys.window.hslLightness < sys.windowText.hslLightness
+
+    // Linear blend of two colours; t = 0 gives a, t = 1 gives b.
+    function mix(a, b, t) {
+        return Qt.rgba(a.r + (b.r - a.r) * t,
+                       a.g + (b.g - a.g) * t,
+                       a.b + (b.b - a.b) * t, 1)
+    }
+
+    readonly property color bg:            sys.window
+    readonly property color surface:       sys.base
+    readonly property color surfaceHi:     mix(sys.base, sys.windowText, 0.07)
+    readonly property color surfaceSunk:   mix(sys.window, sys.base, 0.45)
+    readonly property color line:          mix(sys.window, sys.windowText, 0.14)
+    readonly property color lineHi:        mix(sys.window, sys.windowText, 0.26)
+
+    // The Plasma accent colour arrives as the palette's highlight.
+    readonly property color accent:        sys.highlight
+    readonly property color accentSoft:    isDark ? Qt.lighter(sys.highlight, 1.3)
+                                                  : Qt.darker(sys.highlight, 1.15)
+    readonly property color accentText:    sys.highlightedText
+    // Semantic colours come from the scheme's Positive / Negative / Neutral
+    // roles (kdeglobals); outside Plasma they fall back to the Breeze values.
+    readonly property color ambientWarm:   systemTheme.neutral
+    readonly property color success:       systemTheme.positive
+    readonly property color danger:        systemTheme.negative
+    readonly property color info:          systemTheme.link
+
+    readonly property color txt:           sys.windowText
+    readonly property color txtDim:        mix(sys.windowText, sys.window, 0.35)
+    readonly property color txtFaint:      mix(sys.windowText, sys.window, 0.55)
+
+    // Fill for slider thumbs: light on dark schemes, the view colour on light ones.
+    readonly property color handleFill:    isDark ? sys.windowText : sys.base
+    // Translucent sidebar wash over the atmosphere blooms.
+    readonly property color sidebarWash:   Qt.rgba(surfaceSunk.r, surfaceSunk.g, surfaceSunk.b, 0.72)
 
     // Mono face for the wordmark. Resolved against the installed families
     // rather than set through font.families: that property makes the engine
@@ -139,7 +186,7 @@ ApplicationWindow {
     component BrandMark: Item {
         id: brandMark
         property real size: 24
-        property color color: "#FFFFFF"
+        property color color: window.accentText
         // One SVG unit expressed in item pixels. ShapePath.scale only
         // scales geometry, so stroke widths have to be scaled by hand
         // or the mark thickens as it shrinks.
@@ -201,7 +248,7 @@ ApplicationWindow {
         BrandMark {
             anchors.centerIn: parent
             size: brandTile.width * 0.6667
-            color: "#FFFFFF"
+            color: window.accentText
         }
 
         // Top sheen, matching the app icon's highlight pass.
@@ -416,7 +463,7 @@ ApplicationWindow {
             width: 18
             height: 18
             radius: 9
-            color: "white"
+            color: window.handleFill
             border.width: 2
             border.color: window.accent
             scale: sl.pressed ? 1.25 : (sl.hovered ? 1.12 : 1.0)
@@ -505,7 +552,7 @@ ApplicationWindow {
                 width: 20
                 height: 20
                 radius: 10
-                color: "white"
+                color: window.handleFill
                 border.width: 2
                 border.color: window.accent
                 scale: vs.pressed ? 1.22 : (vs.hovered ? 1.1 : 1.0)
@@ -560,7 +607,7 @@ ApplicationWindow {
         width: 640; height: 640
         x: window.width - 380
         y: window.height - 340
-        tint: "#3B82F6"
+        tint: window.info
         strength: 0.10
     }
 
@@ -577,7 +624,7 @@ ApplicationWindow {
         Rectangle {
             Layout.fillHeight: true
             Layout.preferredWidth: 258
-            color: Qt.rgba(0.05, 0.055, 0.075, 0.72)
+            color: window.sidebarWash
 
             Rectangle {
                 anchors.right: parent.right
@@ -642,6 +689,14 @@ ApplicationWindow {
                                 Behavior on level { NumberAnimation { duration: 700; easing.type: Easing.OutCubic } }
                                 onLevelChanged: requestPaint()
 
+                                // Canvas does not track the colours it paints with.
+                                Connections {
+                                    target: window
+                                    function onLineChanged() { ring.requestPaint() }
+                                    function onSuccessChanged() { ring.requestPaint() }
+                                    function onDangerChanged() { ring.requestPaint() }
+                                }
+
                                 onPaint: {
                                     var ctx = getContext("2d")
                                     ctx.reset()
@@ -649,13 +704,13 @@ ApplicationWindow {
                                     ctx.lineWidth = 3.5
                                     ctx.lineCap = "round"
 
-                                    ctx.strokeStyle = "#22252F"
+                                    ctx.strokeStyle = window.line
                                     ctx.beginPath()
                                     ctx.arc(cx, cy, r, 0, Math.PI * 2)
                                     ctx.stroke()
 
                                     if (level > 0) {
-                                        ctx.strokeStyle = level > 20 ? "#2DD4A7" : "#FF5A5F"
+                                        ctx.strokeStyle = level > 20 ? window.success : window.danger
                                         ctx.beginPath()
                                         ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (level / 100))
                                         ctx.stroke()
