@@ -313,3 +313,46 @@ TEST_CASE("DeviceEventDispatcher decodes WF-1000XM4 type 0x15 notifications", "[
     CHECK_FALSE(dispatcher.parseNotificationPayload({0x69,0x15,1,1,1,2,0,21}, state));
     CHECK(state.noiseControl.mode == NoiseControlMode::NoiseCancelling);
 }
+
+TEST_CASE("DeviceEventDispatcher parses listening mode param and status notifications", "[events][listening]") {
+    DeviceEventDispatcher dispatcher;
+    DeviceState state;
+    int lmEventCount = 0;
+    ListeningModeState lastLm;
+    dispatcher.onListeningModeChanged([&](const ListeningModeChanged& evt) {
+        ++lmEventCount;
+        lastLm = evt.listeningMode;
+    });
+
+    // BGM ON, Living Room (0x01)
+    CHECK(dispatcher.parseNotificationPayload({0xe9, 0x03, 0x00, 0x01}, state));
+    CHECK(lmEventCount == 1);
+    CHECK(lastLm.mode == ListeningMode::BackgroundMusic);
+    CHECK(lastLm.roomSize == BackgroundMusicRoomSize::Medium);
+
+    // Cinema ON (0x04)
+    CHECK(dispatcher.parseNotificationPayload({0xe9, 0x04, 0x00}, state));
+    CHECK(lastLm.mode == ListeningMode::Cinema);
+
+    // BGM OFF while Cinema is active must NOT clear Cinema
+    CHECK(dispatcher.parseNotificationPayload({0xe9, 0x03, 0x01, 0x02}, state));
+    CHECK(state.listeningMode.mode == ListeningMode::Cinema);
+    CHECK(state.listeningMode.roomSize == BackgroundMusicRoomSize::Large);
+
+    // Cinema OFF -> back to Standard
+    CHECK(dispatcher.parseNotificationPayload({0xe9, 0x04, 0x01}, state));
+    CHECK(state.listeningMode.mode == ListeningMode::Standard);
+
+    // BGM status unavailable with CALLING error code (0x00)
+    CHECK(dispatcher.parseNotificationPayload({0xe5, 0x09, 0x01, 0x01, 0x00}, state));
+    CHECK_FALSE(state.listeningMode.bgmAvailable);
+    CHECK(state.listeningMode.bgmUnavailableReason == "call");
+
+    // BGM status becomes available
+    CHECK(dispatcher.parseNotificationPayload({0xe5, 0x09, 0x00, 0x00}, state));
+    CHECK(state.listeningMode.bgmAvailable);
+    CHECK(state.listeningMode.bgmUnavailableReason.empty());
+
+    // DSEE 0xE9 0x01 must not be misinterpreted as listening mode
+    CHECK_FALSE(dispatcher.parseNotificationPayload({0xe9, 0x01, 0x01}, state));
+}

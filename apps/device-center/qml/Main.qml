@@ -36,6 +36,20 @@ ApplicationWindow {
         return controller.t(key)
     }
 
+    function listeningModeLabel(mode) {
+        if (mode === "cinema") return "Cinema"
+        if (mode === "background") return "Background Music"
+        if (mode === "standard") return "Standard"
+        return "Unknown"
+    }
+
+    function listeningReasonLabel(reason) {
+        if (reason === "call") return "Unavailable while in a call"
+        if (reason === "le_audio") return "Unavailable over LE Audio"
+        if (reason === "voice_assistant") return "Unavailable while Voice Control is active"
+        return "Currently unavailable on the headset"
+    }
+
     // ==========================================================
     // DESIGN TOKENS
     // Every color in this file comes from here. No orphan hex.
@@ -124,7 +138,9 @@ ApplicationWindow {
         github:     "M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22",
         heart:      "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z",
         info:       "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 16v-4 M12 8h.01",
-        externalLink: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6 M15 3h6v6 M10 14L21 3"
+        externalLink: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6 M15 3h6v6 M10 14L21 3",
+        film:       "M3 5h18v14H3z M7 5v14 M17 5v14 M3 9h4 M3 15h4 M17 9h4 M17 15h4",
+        music:      "M9 18V5l12-2v13 M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"
     })
 
     // ==========================================================
@@ -912,12 +928,18 @@ ApplicationWindow {
 
                         // Compact status chips
                         Repeater {
-                            model: [
-                                { k: "Codec", v: controller.codec },
-                                { k: "Battery", v: controller.batteryLevel >= 0 ? controller.batteryLevel + "%" : "Unknown" },
-                                { k: "Mode", v: controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "ANC"
-                                              : controller.noiseControlMode === "ambient" ? "Ambient" : "Off" }
-                            ]
+                            model: {
+                                var chips = [
+                                    { k: "Codec", v: controller.codec },
+                                    { k: "Battery", v: controller.batteryLevel >= 0 ? controller.batteryLevel + "%" : "Unknown" },
+                                    { k: "Mode", v: controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "ANC"
+                                                  : controller.noiseControlMode === "ambient" ? "Ambient" : "Off" }
+                                ]
+                                if (controller.hasListeningMode) {
+                                    chips.push({ k: "Listening", v: window.listeningModeLabel(controller.listeningMode) })
+                                }
+                                return chips
+                            }
 
                             delegate: Rectangle {
                                 id: statChip
@@ -966,8 +988,8 @@ ApplicationWindow {
                             Item {
                                 id: heroStage
                                 Layout.alignment: Qt.AlignHCenter
-                                Layout.preferredWidth: 290
-                                Layout.preferredHeight: 290
+                                Layout.preferredWidth: controller.hasListeningMode ? 228 : 290
+                                Layout.preferredHeight: controller.hasListeningMode ? 228 : 290
 
                                 Bloom {
                                     anchors.centerIn: parent
@@ -1075,7 +1097,7 @@ ApplicationWindow {
                             // Quick actions
                             RowLayout {
                                 Layout.alignment: Qt.AlignHCenter
-                                Layout.topMargin: 30
+                                Layout.topMargin: controller.hasListeningMode ? 16 : 30
                                 spacing: 11
 
                                 PillButton {
@@ -1103,10 +1125,49 @@ ApplicationWindow {
                                 }
                             }
 
+                            // WH-1000XM6 Listening Mode quick switcher
+                            RowLayout {
+                                visible: controller.hasListeningMode
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.topMargin: 10
+                                spacing: 9
+
+                                PillButton {
+                                    compact: true
+                                    text: "Standard"
+                                    glyphPath: window.icons.headphones
+                                    tint: window.accent
+                                    active: controller.listeningMode === "standard"
+                                    onClicked: controller.setListeningMode("standard")
+                                }
+
+                                PillButton {
+                                    compact: true
+                                    text: "Cinema"
+                                    glyphPath: window.icons.film
+                                    tint: window.accent
+                                    active: controller.listeningMode === "cinema"
+                                    enabled: controller.connected && (controller.cinemaAvailable || active)
+                                    opacity: enabled ? 1.0 : 0.45
+                                    onClicked: controller.setListeningMode("cinema")
+                                }
+
+                                PillButton {
+                                    compact: true
+                                    text: "Background Music"
+                                    glyphPath: window.icons.music
+                                    tint: window.ambientWarm
+                                    active: controller.listeningMode === "background"
+                                    enabled: controller.connected && (controller.bgmAvailable || active)
+                                    opacity: enabled ? 1.0 : 0.45
+                                    onClicked: controller.setListeningMode("background", controller.listeningRoomSize)
+                                }
+                            }
+
                             // Secondary: a link to another screen, not a fourth mode.
                             PillButton {
                                 Layout.alignment: Qt.AlignHCenter
-                                Layout.topMargin: 12
+                                Layout.topMargin: 10
                                 compact: true
                                 text: "EQ · " + controller.equalizerPresetName
                                 glyphPath: window.icons.sliders
@@ -1575,31 +1636,248 @@ ApplicationWindow {
             // 4 · AUDIO FEATURES
             // ==================================================
             ViewPage {
-                ColumnLayout {
+                Flickable {
+                    id: audioFlick
                     anchors.fill: parent
-                    anchors.margins: 36
-                    spacing: 22
+                    contentWidth: width
+                    contentHeight: audioCol.implicitHeight + 72
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                     ColumnLayout {
-                        spacing: 5
-                        Eyebrow { text: "Behaviour" }
-                        Text {
-                            textFormat: Text.PlainText
-                            text: "Sound & Device Features"
-                            color: window.txt
-                            font.pixelSize: 28
-                            font.weight: Font.DemiBold
-                            font.letterSpacing: -0.6
-                        }
-                        Text {
-                            textFormat: Text.PlainText
-                            text: "Upscaling, speak-to-chat, and power discipline."
-                            color: window.txtDim
-                            font.pixelSize: 13
-                        }
-                    }
+                        id: audioCol
+                        x: 36
+                        y: 36
+                        width: audioFlick.width - 72
+                        spacing: 20
 
-                    GridLayout {
+                        ColumnLayout {
+                            spacing: 5
+                            Eyebrow { text: "Behaviour" }
+                            Text {
+                                textFormat: Text.PlainText
+                                text: "Sound & Device Features"
+                                color: window.txt
+                                font.pixelSize: 28
+                                font.weight: Font.DemiBold
+                                font.letterSpacing: -0.6
+                            }
+                            Text {
+                                textFormat: Text.PlainText
+                                text: "Upscaling, speak-to-chat, and power discipline."
+                                color: window.txtDim
+                                font.pixelSize: 13
+                            }
+                        }
+
+                        // Listening Mode (WH-1000XM6: Standard / Cinema / Background Music)
+                        Card {
+                            visible: controller.hasListeningMode
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: listeningCol.implicitHeight + 36
+                            implicitHeight: listeningCol.implicitHeight + 36
+
+                            ColumnLayout {
+                                id: listeningCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 18
+                                spacing: 14
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Text {
+                                            textFormat: Text.PlainText
+                                            text: "Listening Mode"
+                                            color: window.txt
+                                            font.pixelSize: 16
+                                            font.weight: Font.DemiBold
+                                        }
+                                        Text {
+                                            textFormat: Text.PlainText
+                                            text: "Standard, Cinema, or Background Music sound field"
+                                            color: window.txtFaint
+                                            font.pixelSize: 11
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        implicitWidth: lmBadgeText.implicitWidth + 20
+                                        implicitHeight: 28
+                                        radius: 14
+                                        color: controller.listeningMode === "background"
+                                            ? Qt.rgba(window.ambientWarm.r, window.ambientWarm.g, window.ambientWarm.b, 0.16)
+                                            : Qt.rgba(window.accent.r, window.accent.g, window.accent.b, 0.16)
+                                        border.width: 1
+                                        border.color: controller.listeningMode === "background"
+                                            ? Qt.rgba(window.ambientWarm.r, window.ambientWarm.g, window.ambientWarm.b, 0.65)
+                                            : Qt.rgba(window.accent.r, window.accent.g, window.accent.b, 0.55)
+
+                                        Text {
+                                            id: lmBadgeText
+                                            anchors.centerIn: parent
+                                            textFormat: Text.PlainText
+                                            text: window.listeningModeLabel(controller.listeningMode)
+                                            color: window.txt
+                                            font.pixelSize: 11
+                                            font.weight: Font.DemiBold
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 12
+
+                                    Repeater {
+                                        model: [
+                                            { mode: "standard",   title: "Standard",         desc: "Original sound, EQ and DSEE available", glyph: window.icons.headphones, tint: window.accent },
+                                            { mode: "cinema",     title: "Cinema",           desc: "360 Upmix surround sound for movies",   glyph: window.icons.film,       tint: window.accent },
+                                            { mode: "background", title: "Background Music", desc: "Ambient music like playing in a room",  glyph: window.icons.music,      tint: window.ambientWarm }
+                                        ]
+
+                                        delegate: Card {
+                                            id: lmCard
+                                            required property var modelData
+                                            readonly property bool current: controller.listeningMode === modelData.mode
+                                            readonly property bool available: modelData.mode === "cinema"
+                                                ? controller.cinemaAvailable
+                                                : modelData.mode === "background"
+                                                ? controller.bgmAvailable
+                                                : true
+                                            enabled: controller.connected && (available || current)
+                                            opacity: enabled ? 1.0 : 0.48
+
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 102
+                                            active: current
+                                            hovered: lmHover.hovered
+                                            scale: lmTap.pressed && enabled ? 0.975 : (lmHover.hovered && enabled ? 1.012 : 1.0)
+                                            Behavior on scale {
+                                                NumberAnimation { duration: 200; easing.type: Easing.OutBack; easing.overshoot: 1.6 }
+                                            }
+
+                                            HoverHandler {
+                                                id: lmHover
+                                                cursorShape: lmCard.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                            }
+                                            TapHandler {
+                                                id: lmTap
+                                                enabled: lmCard.enabled
+                                                onTapped: {
+                                                    if (lmCard.modelData.mode === "background") {
+                                                        controller.setListeningMode("background", controller.listeningRoomSize)
+                                                    } else {
+                                                        controller.setListeningMode(lmCard.modelData.mode)
+                                                    }
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                anchors.leftMargin: 16
+                                                anchors.rightMargin: 16
+                                                spacing: 8
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 10
+                                                    Glyph {
+                                                        path: lmCard.modelData.glyph
+                                                        size: 18
+                                                        color: lmCard.current ? lmCard.modelData.tint : window.txtFaint
+                                                    }
+                                                    Text {
+                                                        textFormat: Text.PlainText
+                                                        Layout.fillWidth: true
+                                                        text: lmCard.modelData.title
+                                                        color: window.txt
+                                                        font.pixelSize: 14
+                                                        font.weight: Font.DemiBold
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+
+                                                Text {
+                                                    textFormat: Text.PlainText
+                                                    Layout.fillWidth: true
+                                                    text: lmCard.modelData.desc
+                                                    color: window.txtFaint
+                                                    font.pixelSize: 11
+                                                    wrapMode: Text.WordWrap
+                                                    maximumLineCount: 2
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    visible: controller.listeningMode === "background"
+                                    Layout.fillWidth: true
+                                    spacing: 10
+
+                                    Text {
+                                        textFormat: Text.PlainText
+                                        text: "Room Size"
+                                        color: window.txtDim
+                                        font.pixelSize: 12
+                                        font.weight: Font.Medium
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    Repeater {
+                                        model: [
+                                            { key: "small",  label: "My Room" },
+                                            { key: "medium", label: "Living Room" },
+                                            { key: "large",  label: "Cafe" }
+                                        ]
+                                        delegate: PillButton {
+                                            required property var modelData
+                                            compact: true
+                                            text: modelData.label
+                                            tint: window.ambientWarm
+                                            active: controller.listeningRoomSize === modelData.key
+                                            enabled: controller.connected && controller.bgmAvailable
+                                            onClicked: controller.setListeningMode("background", modelData.key)
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    visible: controller.listeningMode === "cinema" || controller.listeningMode === "background"
+                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    text: "Equalizer and DSEE are paused outside Standard mode."
+                                    color: window.txtDim
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
+                                }
+
+                                Text {
+                                    visible: controller.connected && (!controller.bgmAvailable || !controller.cinemaAvailable)
+                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    text: !controller.bgmAvailable
+                                        ? "Background Music: " + window.listeningReasonLabel(controller.bgmUnavailableReason)
+                                        : "Cinema: " + window.listeningReasonLabel(controller.cinemaUnavailableReason)
+                                    color: window.ambientWarm
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+                        }
+
+                        GridLayout {
                         Layout.fillWidth: true
                         columns: 2
                         rowSpacing: 14
@@ -1779,9 +2057,8 @@ ApplicationWindow {
                                 }
                             }
                         }
+                        }
                     }
-
-                    Item { Layout.fillHeight: true }
                 }
             }
 

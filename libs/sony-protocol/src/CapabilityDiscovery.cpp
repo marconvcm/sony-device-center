@@ -112,6 +112,11 @@ DeviceCapabilities CapabilityDiscovery::probeDevice(
         caps.autoPowerOff = true;
     } catch (const SonyException&) {}
 
+    try {
+        protocol.getListeningMode();
+        caps.listeningMode = true;
+    } catch (const SonyException&) {}
+
     // Save probed capabilities to cache
     std::string cacheKey = CapabilityCache::makeKey(model, firmwareVersion, address);
     _cache->put(cacheKey, caps);

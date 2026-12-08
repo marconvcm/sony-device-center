@@ -45,6 +45,9 @@ public:
     bool getAdaptiveVolume() override;
     void setAdaptiveVolume(bool enabled) override;
 
+    ListeningModeState getListeningMode() override;
+    void setListeningMode(const ListeningModeState& state) override;
+
     // V1-specific surround & positioning commands
     void setVpt(int preset);
     void setSoundPosition(int preset);

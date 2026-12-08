@@ -51,12 +51,26 @@ public:
     bool getAdaptiveVolume() override;
     void setAdaptiveVolume(bool enabled) override;
 
+    ListeningModeState getListeningMode() override;
+    void setListeningMode(const ListeningModeState& state) override;
+    void syncListeningModeState(const ListeningModeState& state) override;
+
 private:
     SonyProtocolSession& _session;
     std::mutex _mutex;
     bool _tenBandEqualizer;
     NoiseControlLayout _noiseControlLayout;
     bool _detailedBattery;
+    uint8_t _bgmInquiredType{0x03};
+    bool _bgmInquiredTypeLocked{false};
+    bool _listeningStateKnown{false};
+    bool _lastBgmOn{false};
+    bool _lastCinemaOn{false};
+    BackgroundMusicRoomSize _lastRoomSize{BackgroundMusicRoomSize::Small};
+    bool _lastBgmAvailable{true};
+    bool _lastCinemaAvailable{true};
+    std::string _lastBgmUnavailableReason;
+    std::string _lastCinemaUnavailableReason;
     SonyFrame _queryNoiseControl();
 };
 

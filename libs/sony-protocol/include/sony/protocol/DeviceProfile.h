@@ -65,6 +65,8 @@ struct DeviceCapabilities
     bool wearSensor = false;
 
     bool multipoint = false;
+
+    bool listeningMode = false;
 };
 
 struct DeviceProfile

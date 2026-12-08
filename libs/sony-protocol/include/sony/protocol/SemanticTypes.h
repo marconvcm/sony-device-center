@@ -36,4 +36,25 @@ struct EqualizerState {
     std::vector<int> bands{0, 0, 0, 0, 0};
 };
 
+enum class ListeningMode {
+    Standard,
+    BackgroundMusic,
+    Cinema
+};
+
+enum class BackgroundMusicRoomSize {
+    Small,
+    Medium,
+    Large
+};
+
+struct ListeningModeState {
+    ListeningMode mode{ListeningMode::Standard};
+    BackgroundMusicRoomSize roomSize{BackgroundMusicRoomSize::Small};
+    bool bgmAvailable{true};
+    bool cinemaAvailable{true};
+    std::string bgmUnavailableReason;
+    std::string cinemaUnavailableReason;
+};
+
 } // namespace sony::protocol

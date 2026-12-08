@@ -84,6 +84,8 @@ IpcCommand IpcProtocol::parseCommand(std::string_view line) {
         cmd.type = IpcCommandType::Dsee;
     } else if (verb == "autopoweroff" || verb == "apo") {
         cmd.type = IpcCommandType::AutoPowerOff;
+    } else if (verb == "listening" || verb == "listeningmode") {
+        cmd.type = IpcCommandType::ListeningMode;
     } else if (verb == "status") {
         cmd.type = IpcCommandType::Status;
     }
@@ -200,6 +202,16 @@ IpcResponse IpcProtocol::execute(const IpcCommand& cmd, IDeviceService& service)
             if (caps.dsee) oss << "  DSEE\n";
             if (caps.speakToChat) oss << "  Speak-to-Chat\n";
             if (caps.adaptiveVolume) oss << "  Adaptive Volume\n";
+            if (caps.listeningMode) {
+                oss << "  Listening Mode (";
+                switch (snap->listeningMode.mode) {
+                    case protocol::ListeningMode::BackgroundMusic: oss << "Background Music"; break;
+                    case protocol::ListeningMode::Cinema: oss << "Cinema"; break;
+                    case protocol::ListeningMode::Standard:
+                    default: oss << "Standard"; break;
+                }
+                oss << ")\n";
+            }
 
             resp.success = true;
             resp.message = dev->name();
@@ -361,6 +373,73 @@ IpcResponse IpcProtocol::execute(const IpcCommand& cmd, IDeviceService& service)
             dev->setAutoPowerOff(idx);
             resp.success = true;
             resp.message = "Auto power off set to index " + std::to_string(idx);
+            return resp;
+        }
+
+        case IpcCommandType::ListeningMode: {
+            if (!dev->capabilities().listeningMode) {
+                resp.success = false;
+                resp.message = "Listening Mode is not supported by this device";
+                return resp;
+            }
+            auto modeLabel = [](protocol::ListeningMode m) {
+                switch (m) {
+                    case protocol::ListeningMode::BackgroundMusic: return "background";
+                    case protocol::ListeningMode::Cinema: return "cinema";
+                    case protocol::ListeningMode::Standard:
+                    default: return "standard";
+                }
+            };
+            auto roomLabel = [](protocol::BackgroundMusicRoomSize r) {
+                switch (r) {
+                    case protocol::BackgroundMusicRoomSize::Medium: return "medium";
+                    case protocol::BackgroundMusicRoomSize::Large: return "large";
+                    case protocol::BackgroundMusicRoomSize::Small:
+                    default: return "small";
+                }
+            };
+            if (cmd.args.empty() || toLower(cmd.args[0]) == "get") {
+                std::ostringstream oss;
+                oss << "Mode: " << modeLabel(snap->listeningMode.mode) << "\n"
+                    << "Room Size: " << roomLabel(snap->listeningMode.roomSize) << "\n"
+                    << "BGM Available: " << (snap->listeningMode.bgmAvailable ? "yes" : "no") << "\n"
+                    << "Cinema Available: " << (snap->listeningMode.cinemaAvailable ? "yes" : "no");
+                resp.success = true;
+                resp.message = "Listening mode state";
+                resp.data = oss.str();
+                return resp;
+            }
+            const auto modeArg = toLower(cmd.args[0]);
+            protocol::ListeningMode mode;
+            if (modeArg == "standard" || modeArg == "normal") {
+                mode = protocol::ListeningMode::Standard;
+            } else if (modeArg == "cinema" || modeArg == "movie") {
+                mode = protocol::ListeningMode::Cinema;
+            } else if (modeArg == "background" || modeArg == "bgm") {
+                mode = protocol::ListeningMode::BackgroundMusic;
+            } else {
+                resp.success = false;
+                resp.message = "Unknown listening mode: " + cmd.args[0];
+                return resp;
+            }
+            auto roomSize = snap->listeningMode.roomSize;
+            if (cmd.args.size() > 1) {
+                const auto roomArg = toLower(cmd.args[1]);
+                if (roomArg == "small" || roomArg == "myroom") {
+                    roomSize = protocol::BackgroundMusicRoomSize::Small;
+                } else if (roomArg == "medium" || roomArg == "middle" || roomArg == "living") {
+                    roomSize = protocol::BackgroundMusicRoomSize::Medium;
+                } else if (roomArg == "large" || roomArg == "cafe") {
+                    roomSize = protocol::BackgroundMusicRoomSize::Large;
+                } else {
+                    resp.success = false;
+                    resp.message = "Unknown listening room size: " + cmd.args[1];
+                    return resp;
+                }
+            }
+            dev->setListeningMode(mode, roomSize);
+            resp.success = true;
+            resp.message = std::string("Listening mode set to ") + modeLabel(mode);
             return resp;
         }
 

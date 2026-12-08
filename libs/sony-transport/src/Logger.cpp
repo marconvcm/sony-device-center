@@ -171,11 +171,32 @@ std::string Logger::describePayload(std::span<const uint8_t> payload) {
             }
             return "NCASM_SET";
         }
+        case 0xe2:
+        case 0xe3:
+        case 0xe5:
+            if (payload.size() >= 2 && (payload[1] == 0x03 || payload[1] == 0x09)) return "BGM_STATUS";
+            if (payload.size() >= 2 && payload[1] == 0x04) return "CINEMA_STATUS";
+            return "AUDIO_STATUS";
         case 0xe6:
+            if (payload.size() >= 2 && (payload[1] == 0x03 || payload[1] == 0x09)) return "BGM_GET";
+            if (payload.size() >= 2 && payload[1] == 0x04) return "CINEMA_GET";
             return "DSEE_GET";
         case 0xe7:
+        case 0xe9:
+            if (payload.size() >= 3 && (payload[1] == 0x03 || payload[1] == 0x09)) {
+                return std::string("BGM_RET ") + (payload[2] == 0 ? "on" : "off");
+            }
+            if (payload.size() >= 3 && payload[1] == 0x04) {
+                return std::string("CINEMA_RET ") + (payload[2] == 0 ? "on" : "off");
+            }
             return (payload.size() >= 3 && payload[2] != 0) ? "DSEE_RET enabled=1" : "DSEE_RET enabled=0";
         case 0xe8:
+            if (payload.size() >= 3 && (payload[1] == 0x03 || payload[1] == 0x09)) {
+                return std::string("BGM_SET ") + (payload[2] == 0 ? "on" : "off");
+            }
+            if (payload.size() >= 3 && payload[1] == 0x04) {
+                return std::string("CINEMA_SET ") + (payload[2] == 0 ? "on" : "off");
+            }
             return (payload.size() >= 3 && payload[2] != 0) ? "DSEE_SET enabled=1" : "DSEE_SET enabled=0";
         default:
             break;

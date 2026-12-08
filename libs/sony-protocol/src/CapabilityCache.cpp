@@ -23,7 +23,8 @@ std::string serializeCapabilities(const DeviceCapabilities& caps) {
        << (caps.firmwareInfo ? "1" : "0") << ","
        << (caps.codecInfo ? "1" : "0") << ","
        << (caps.wearSensor ? "1" : "0") << ","
-       << (caps.multipoint ? "1" : "0");
+       << (caps.multipoint ? "1" : "0") << ","
+       << (caps.listeningMode ? "1" : "0");
     return ss.str();
 }
 
@@ -54,6 +55,9 @@ std::optional<DeviceCapabilities> deserializeCapabilities(std::string_view str) 
     caps.codecInfo = bits[12];
     caps.wearSensor = bits[13];
     caps.multipoint = bits[14];
+    if (bits.size() >= 16) {
+        caps.listeningMode = bits[15];
+    }
     return caps;
 }
 

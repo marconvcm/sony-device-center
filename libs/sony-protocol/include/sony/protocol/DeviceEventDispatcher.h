@@ -19,6 +19,7 @@ public:
     using BatteryHandler = std::function<void(const BatteryChanged&)>;
     using NoiseControlHandler = std::function<void(const NoiseControlChanged&)>;
     using EqualizerHandler = std::function<void(const EqualizerChanged&)>;
+    using ListeningModeHandler = std::function<void(const ListeningModeChanged&)>;
     using ConnectionHandler = std::function<void(const ConnectionChanged&)>;
     using DeviceStateHandler = std::function<void(const DeviceStateChanged&)>;
 
@@ -31,6 +32,7 @@ public:
     SubscriptionId onBatteryChanged(BatteryHandler handler);
     SubscriptionId onNoiseControlChanged(NoiseControlHandler handler);
     SubscriptionId onEqualizerChanged(EqualizerHandler handler);
+    SubscriptionId onListeningModeChanged(ListeningModeHandler handler);
     SubscriptionId onConnectionChanged(ConnectionHandler handler);
     SubscriptionId onStateChanged(DeviceStateHandler handler);
 
@@ -40,6 +42,7 @@ public:
     void dispatch(const BatteryChanged& evt);
     void dispatch(const NoiseControlChanged& evt);
     void dispatch(const EqualizerChanged& evt);
+    void dispatch(const ListeningModeChanged& evt);
     void dispatch(const ConnectionChanged& evt);
     void dispatch(const DeviceStateChanged& evt);
 
@@ -55,6 +58,7 @@ private:
     std::unordered_map<SubscriptionId, BatteryHandler> _batteryHandlers;
     std::unordered_map<SubscriptionId, NoiseControlHandler> _noiseControlHandlers;
     std::unordered_map<SubscriptionId, EqualizerHandler> _equalizerHandlers;
+    std::unordered_map<SubscriptionId, ListeningModeHandler> _listeningModeHandlers;
     std::unordered_map<SubscriptionId, ConnectionHandler> _connectionHandlers;
     std::unordered_map<SubscriptionId, DeviceStateHandler> _stateHandlers;
 };
