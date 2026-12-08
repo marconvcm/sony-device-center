@@ -27,6 +27,7 @@ public:
     void connect(const transport::DeviceAddress& address, std::string_view name = "") override;
     void disconnect() noexcept override;
     void cancelPending() noexcept override;
+    void deferMaintenance() noexcept override;
     [[nodiscard]] bool isConnected() const noexcept override;
 
     [[nodiscard]] SonyDevice* activeDevice() noexcept override;
@@ -44,6 +45,7 @@ private:
     Clock::time_point _nextAttempt{}, _nextSettings{}, _nextBattery{};
     std::string _target, _selected, _connectionState{"disconnected"}, _lastError;
     void _connect(const transport::DeviceAddress& address, std::string_view name);
+    bool _recoverIfUnresponsive();
 
 };
 

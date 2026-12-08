@@ -60,7 +60,8 @@ add_executable(sony-protocol-tests
 target_compile_features(sony-protocol-tests PRIVATE cxx_std_20)
 target_include_directories(sony-protocol-tests PRIVATE "${SONYBRIDGE_CLIENT_DIR}")
 target_link_libraries(sony-protocol-tests PRIVATE Catch2::Catch2WithMain Threads::Threads sony-transport sony-protocol)
-catch_discover_tests(sony-protocol-tests PROPERTIES TIMEOUT 10)
+# CapabilityDiscovery unknown-device test exercises unanswered V2 inquiries with 2s deadlines.
+catch_discover_tests(sony-protocol-tests PROPERTIES TIMEOUT 25)
 
 add_executable(sony-transport-tests
     transport/FakeTransportTests.cpp

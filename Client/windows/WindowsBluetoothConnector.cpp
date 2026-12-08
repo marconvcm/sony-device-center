@@ -1,4 +1,6 @@
 #include "WindowsBluetoothConnector.h"
+#include <array>
+#include <utility>
 
 void WSAStartupWrapper()
 {
@@ -20,61 +22,157 @@ WindowsBluetoothConnector::WindowsBluetoothConnector()
 	}
 }
 
-bool WindowsBluetoothConnector::_tryConnect(const char* uuid, SOCKADDR_BTH& sab)
+bool WindowsBluetoothConnector::_tryConnect(SOCKET sock, const char* uuid, SOCKADDR_BTH& sab)
 {
-	RPC_STATUS errCode = ::UuidFromStringA((RPC_CSTR)uuid, &sab.serviceClassId);
+	RPC_STATUS errCode = ::UuidFromStringA(reinterpret_cast<RPC_CSTR>(const_cast<char*>(uuid)), &sab.serviceClassId);
 	if (errCode != RPC_S_OK)
 	{
 		throw std::runtime_error("Couldn't create GUID: " + std::to_string(errCode));
 	}
-	return ::connect(this->_socket, (sockaddr*)&sab, sizeof(sab)) == 0;
+	return ::connect(sock, reinterpret_cast<sockaddr*>(&sab), sizeof(sab)) == 0;
 }
 
 void WindowsBluetoothConnector::connect(const std::string& addrStr)
 {
-	if (this->_socket == INVALID_SOCKET)
-	{
-		this->_initSocket();
-	}
+	disconnect();
+	_cancelled.store(false);
 
 	SOCKADDR_BTH sab = { 0 };
 	sab.addressFamily = AF_BTH;
 	sab.btAddr = MACStringToLong(addrStr);
 
-	// try the v1 service UUID first, then fall back to the v2 (newer-generation) UUID.
-	if (_tryConnect(SONY_UUID, sab))
+	std::array<std::pair<SonyProtocolVersion, const char*>, 2> attempts{{
+		{ SonyProtocolVersion::V1, SONY_UUID },
+		{ SonyProtocolVersion::V2, SONY_UUID_V2 }
+	}};
 	{
-		this->_protocolVersion = SonyProtocolVersion::V1;
-		this->_connected = true;
-		return;
+		std::lock_guard lock(_socketMutex);
+		if (auto it = _preferredVersions.find(addrStr);
+			it != _preferredVersions.end() && it->second == SonyProtocolVersion::V2)
+		{
+			std::swap(attempts[0], attempts[1]);
+		}
 	}
 
-	// A failed connect() can leave the socket unusable - recreate it before trying the v2 UUID.
-	::closesocket(this->_socket);
-	this->_socket = INVALID_SOCKET;
-	this->_initSocket();
-
-	if (_tryConnect(SONY_UUID_V2, sab))
+	int lastErr = 0;
+	for (const auto& [version, uuid] : attempts)
 	{
-		this->_protocolVersion = SonyProtocolVersion::V2;
-		this->_connected = true;
-		return;
+		if (_cancelled.load())
+		{
+			throw RecoverableException("Connection cancelled", true);
+		}
+
+		SOCKET sock = _initSocket();
+		{
+			std::lock_guard lock(_socketMutex);
+			if (_cancelled.load())
+			{
+				::closesocket(sock);
+				throw RecoverableException("Connection cancelled", true);
+			}
+			_socket = sock;
+		}
+
+		bool ok = false;
+		try
+		{
+			ok = _tryConnect(sock, uuid, sab);
+			if (!ok)
+			{
+				lastErr = WSAGetLastError();
+			}
+		}
+		catch (...)
+		{
+			SOCKET stale = INVALID_SOCKET;
+			{
+				std::lock_guard lock(_socketMutex);
+				if (_socket == sock)
+				{
+					stale = _socket;
+					_socket = INVALID_SOCKET;
+				}
+			}
+			if (stale != INVALID_SOCKET)
+			{
+				::closesocket(stale);
+			}
+			throw;
+		}
+
+		if (ok)
+		{
+			bool stillActive = false;
+			{
+				std::lock_guard lock(_socketMutex);
+				stillActive = (!_cancelled.load() && _socket == sock);
+				if (stillActive)
+				{
+					_protocolVersion = version;
+					_preferredVersions[addrStr] = version;
+					_connected = true;
+				}
+				else if (_socket == sock)
+				{
+					_socket = INVALID_SOCKET;
+				}
+				else
+				{
+					sock = INVALID_SOCKET;
+				}
+			}
+			if (!stillActive)
+			{
+				if (sock != INVALID_SOCKET)
+				{
+					::shutdown(sock, SD_BOTH);
+					::closesocket(sock);
+				}
+				throw RecoverableException("Connection cancelled", true);
+			}
+			return;
+		}
+
+		// A failed connect() can leave the socket unusable; close it before trying the fallback UUID.
+		SOCKET stale = INVALID_SOCKET;
+		{
+			std::lock_guard lock(_socketMutex);
+			if (_socket == sock)
+			{
+				stale = _socket;
+				_socket = INVALID_SOCKET;
+			}
+		}
+		if (stale != INVALID_SOCKET)
+		{
+			::closesocket(stale);
+		}
+		if (_cancelled.load())
+		{
+			throw RecoverableException("Connection cancelled", true);
+		}
 	}
 
-	throw RecoverableException("Couldn't connect: " + std::to_string(WSAGetLastError()), true);
+	throw RecoverableException("Couldn't connect: " + std::to_string(lastErr), true);
 }
 
 WindowsBluetoothConnector::~WindowsBluetoothConnector()
 {
-	if (this->_socket != INVALID_SOCKET)
-	{
-		::closesocket(this->_socket);
-	}
+	disconnect();
 }
 
 int WindowsBluetoothConnector::send(char* buf, size_t length)
 {
-	auto bytesSent = ::send(this->_socket, buf, length, 0);
+	SOCKET sock = INVALID_SOCKET;
+	{
+		std::lock_guard lock(_socketMutex);
+		sock = _socket;
+	}
+	if (sock == INVALID_SOCKET)
+	{
+		throw RecoverableException("Socket closed", true);
+	}
+	auto bytesSent = ::send(sock, buf, static_cast<int>(length), 0);
 	if (bytesSent == SOCKET_ERROR)
 	{
 		throw RecoverableException("Couldn't send (" + std::to_string(WSAGetLastError()) + ")", true);
@@ -84,13 +182,21 @@ int WindowsBluetoothConnector::send(char* buf, size_t length)
 
 int WindowsBluetoothConnector::recv(char* buf, size_t length)
 {
-	auto bytesReceived = ::recv(this->_socket, buf, length, 0);
+	SOCKET sock = INVALID_SOCKET;
+	{
+		std::lock_guard lock(_socketMutex);
+		sock = _socket;
+	}
+	if (sock == INVALID_SOCKET)
+	{
+		throw RecoverableException("Socket closed", true);
+	}
+	auto bytesReceived = ::recv(sock, buf, static_cast<int>(length), 0);
 	if (bytesReceived == SOCKET_ERROR)
 	{
 		int err = WSAGetLastError();
-		// A recv timeout is expected during capability probing - surface it as recoverable WITHOUT forcing a
-		// disconnect, so an unanswered optional-feature GET just hides that feature instead of dropping the link.
-		if (err == WSAETIMEDOUT)
+		// Surface idle read timeouts as non-fatal while connected so capability probing can continue.
+		if (err == WSAETIMEDOUT && !_cancelled.load() && _connected.load())
 		{
 			throw RecoverableException("recv timed out", false);
 		}
@@ -140,15 +246,34 @@ std::vector<BluetoothDevice> WindowsBluetoothConnector::getConnectedDevices()
 	return res;
 }
 
+void WindowsBluetoothConnector::_closeSocket(bool cancelled) noexcept
+{
+	if (cancelled)
+	{
+		_cancelled.store(true);
+	}
+	_connected.store(false);
+	SOCKET sock = INVALID_SOCKET;
+	{
+		std::lock_guard lock(_socketMutex);
+		sock = _socket;
+		_socket = INVALID_SOCKET;
+	}
+	if (sock != INVALID_SOCKET)
+	{
+		::shutdown(sock, SD_BOTH);
+		::closesocket(sock);
+	}
+}
+
 void WindowsBluetoothConnector::disconnect() noexcept
 {
-	if (this->_socket != INVALID_SOCKET)
-	{
-		this->_connected = false;
-		shutdown(this->_socket, SD_BOTH);
-		closesocket(this->_socket);
-		this->_socket = INVALID_SOCKET;
-	}
+	_closeSocket(false);
+}
+
+void WindowsBluetoothConnector::cancelPending() noexcept
+{
+	_closeSocket(true);
 }
 
 bool WindowsBluetoothConnector::isConnected() noexcept
@@ -161,7 +286,7 @@ SonyProtocolVersion WindowsBluetoothConnector::getProtocolVersion() noexcept
 	return this->_protocolVersion;
 }
 
-void WindowsBluetoothConnector::_initSocket()
+SOCKET WindowsBluetoothConnector::_initSocket()
 {
 	SOCKET sock = ::socket(AF_BTH, SOCK_STREAM, BTHPROTO_RFCOMM);
 	if (sock == INVALID_SOCKET)
@@ -172,21 +297,24 @@ void WindowsBluetoothConnector::_initSocket()
 	ULONG enable = TRUE;
 	if (::setsockopt(sock, SOL_RFCOMM, SO_BTH_AUTHENTICATE, reinterpret_cast<char*>(&enable), sizeof(enable)))
 	{
-		throw std::runtime_error("Couldn't set SO_BTH_AUTHENTICATE: " + std::to_string(WSAGetLastError()));
+		const int err = WSAGetLastError();
+		::closesocket(sock);
+		throw std::runtime_error("Couldn't set SO_BTH_AUTHENTICATE: " + std::to_string(err));
 	}
 
 	if (::setsockopt(sock, SOL_RFCOMM, SO_BTH_ENCRYPT, reinterpret_cast<char*>(&enable), sizeof(enable)))
 	{
-		throw std::runtime_error("Couldn't set SO_BTH_ENCRYPT: " + std::to_string(WSAGetLastError()));
+		const int err = WSAGetLastError();
+		::closesocket(sock);
+		throw std::runtime_error("Couldn't set SO_BTH_ENCRYPT: " + std::to_string(err));
 	}
 
-	// Bound recv so it can't block forever. Capability probing sends a GET and relies on this timeout to
-	// decide a feature is unsupported - without it the app hangs on "Reading device settings" (matches the
-	// 2.5s timeout the macOS connector uses).
-	DWORD recvTimeoutMs = 2500;
-	::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&recvTimeoutMs), sizeof(recvTimeoutMs));
+	// Bound I/O operations so dead links and unanswered probes cannot block indefinitely.
+	DWORD timeoutMs = 2500;
+	::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&timeoutMs), sizeof(timeoutMs));
+	::setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<char*>(&timeoutMs), sizeof(timeoutMs));
 
-	this->_socket = sock;
+	return sock;
 }
 
 std::string WindowsBluetoothConnector::_wstringToUtf8(const std::wstring& wstr)

@@ -67,7 +67,11 @@ void DeviceCenterController::_send(const QString& method, const QJsonObject& par
 }
 void DeviceCenterController::_applySnapshot(const QByteArray& data) {
     const auto s = QJsonDocument::fromJson(data).object();
+    const bool wasConnected = _connected;
     _connected = s.value("connected").toBool();
+    if (!wasConnected && _connected) {
+        _lastError.clear();
+    }
     _connectionState = s.value("connectionState").toString("disconnected");
     if (s.contains("name")) _deviceName = s.value("name").toString();
     if (s.contains("address")) _deviceAddress = s.value("address").toString();

@@ -108,6 +108,7 @@ Json JsonProtocol::execute(const Json& request, IDeviceService& service) {
             else if (method == "adaptiveVolume") { supported(c.adaptiveVolume); dev->setAdaptiveVolume(params.at("enabled").get<bool>()); }
             else if (method == "autoPowerOff") { supported(c.autoPowerOff); dev->setAutoPowerOff(integer(params, "index", 0, 5)); }
             else throw std::invalid_argument("Unknown method: " + method);
+            service.deferMaintenance();
             data = snapshot(service);
         }
         response["ok"] = true; response["data"] = std::move(data);

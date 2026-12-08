@@ -366,3 +366,64 @@ TEST_CASE("SonyProtocolSession: supports transport ownership models", "[protocol
         REQUIRE_FALSE(session.isConnected());
     }
 }
+
+TEST_CASE("SonyProtocolSession: delayed ACK after timeout neither rewinds sequence nor satisfies next send", "[protocol][session]")
+{
+    FakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+
+    // 1. Timed-out request advances sequence from 0 to 1
+    REQUIRE_THROWS_AS(
+        session.sendAndAwaitResponse(makeDataFrame(0, {0x00, 0x00}), 0x01, -1, std::chrono::milliseconds(40)),
+        SonyException);
+    REQUIRE(session.currentSequenceNumber() == 1);
+
+    // 2. A late ACK arriving while idle must NOT rewind _sequence or set _hasAck
+    queueFrame(fake, makeAckFrame(0));
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    REQUIRE(session.currentSequenceNumber() == 1);
+
+    // 3. Subsequent send() without an in-flight ACK must still time out and use seq=1
+    REQUIRE_THROWS_AS(
+        session.send(makeDataFrame(0, {0x68, 0x17, 0x01, 0x01, 0x00, 0x00, 0x01}), std::chrono::milliseconds(40)),
+        SonyException);
+    REQUIRE(fake.sentCount() == 2);
+    REQUIRE(FrameCodec::decode(fake.sentFrames()[1]).sequence == 1);
+
+    // 4. Following send() alternates cleanly to seq=0 and accepts real Sony toggled ACK (seq=1)
+    queueFrame(fake, makeAckFrame(1));
+    session.send(makeDataFrame(0, {0x68, 0x17, 0x01, 0x00, 0x00, 0x00, 0x01}), std::chrono::milliseconds(200));
+    REQUIRE(fake.sentCount() == 3);
+    REQUIRE(FrameCodec::decode(fake.sentFrames()[2]).sequence == 0);
+}
+
+TEST_CASE("SonyProtocolSession: tracks consecutive no-ACK timeouts separately from ACKed queries", "[protocol][session]")
+{
+    FakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+
+    // ACKed request that never receives a data response keeps no-ACK count at zero
+    queueFrame(fake, makeAckFrame(0));
+    REQUIRE_THROWS_AS(
+        session.sendAndAwaitResponse(makeDataFrame(0, {0xf6, 0x0a}), 0xf7, 0x0a, std::chrono::milliseconds(40)),
+        SonyException);
+    REQUIRE(session.consecutiveNoAckTimeouts() == 0);
+
+    // Missing ACKs increment the counter across send() and sendAndAwaitResponse()
+    REQUIRE_THROWS_AS(
+        session.send(makeDataFrame(0, {0x01, 0x02}), std::chrono::milliseconds(40)),
+        SonyException);
+    REQUIRE(session.consecutiveNoAckTimeouts() == 1);
+
+    REQUIRE_THROWS_AS(
+        session.sendAndAwaitResponse(makeDataFrame(0, {0x22, 0x00}), 0x23, 0x00, std::chrono::milliseconds(40)),
+        SonyException);
+    REQUIRE(session.consecutiveNoAckTimeouts() == 2);
+
+    // Any subsequent valid frame from the device clears the counter
+    queueFrame(fake, makeAckFrame(0));
+    session.send(makeDataFrame(0, {0x01, 0x02}), std::chrono::milliseconds(200));
+    REQUIRE(session.consecutiveNoAckTimeouts() == 0);
+}
