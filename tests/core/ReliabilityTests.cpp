@@ -113,6 +113,97 @@ TEST_CASE("Retry delay doubles and is capped at thirty seconds", "[core][recover
         CHECK(transport->attempts.size() == ++count);
     }
 }
+
+TEST_CASE("Unresponsive connected link disconnects and recovers automatically", "[core][recovery][watchdog]") {
+    class SilentToggleTransport : public ReplyTransport {
+    public:
+        bool dropAll{false};
+        size_t send(std::span<const std::byte> data) override {
+            if (dropAll) return sony::transport::FakeTransport::send(data);
+            return ReplyTransport::send(data);
+        }
+    };
+
+    auto now = DeviceService::Clock::time_point{};
+    auto transport = std::make_shared<SilentToggleTransport>();
+    auto discovery = std::make_shared<FakeDeviceDiscovery>();
+    discovery->addDevice({"WH-1000XM5", DeviceAddress("11:22:33:44:55:66"), true, true});
+    DeviceService service(transport, discovery, [&] { return now; });
+
+    service.startAutoConnect();
+    service.tick();
+    REQUIRE(service.isConnected());
+    CHECK(transport->attempts.size() == 1);
+
+    // Three consecutive no-ACK polling ticks tear down the zombie session for immediate reconnect
+    transport->dropAll = true;
+    now += std::chrono::seconds(5);
+    service.tick();
+    REQUIRE(service.isConnected());
+    now += std::chrono::seconds(2);
+    service.tick();
+    REQUIRE(service.isConnected());
+    now += std::chrono::seconds(2);
+    service.tick();
+
+    CHECK_FALSE(service.isConnected());
+    CHECK(service.connectionState() == "retrying");
+    CHECK(service.activeDevice()->snapshot()->features.at("noiseControl").availability == "stale");
+
+    transport->dropAll = false;
+    service.tick();
+    REQUIRE(service.isConnected());
+    CHECK(service.connectionState() == "connected");
+    CHECK(transport->attempts.size() == 2);
+}
+
+TEST_CASE("Auto-connect rejects silent device and ACKed unanswered queries stay connected", "[core][recovery][watchdog]") {
+    SECTION("Silent device fails initialization instead of staying connected") {
+        auto now = DeviceService::Clock::time_point{};
+        auto transport = std::make_shared<FakeTransport>();
+        auto discovery = std::make_shared<FakeDeviceDiscovery>();
+        discovery->addDevice({"WH-1000XM5", DeviceAddress("11:22:33:44:55:66"), true, true});
+        DeviceService service(transport, discovery, [&] { return now; });
+
+        service.startAutoConnect();
+        service.tick();
+
+        CHECK_FALSE(service.isConnected());
+        CHECK(service.connectionState() == "retrying");
+        CHECK(service.lastError() == "Device did not respond during initialization");
+    }
+
+    SECTION("ACKed optional query timeouts leave connection healthy and command defers maintenance") {
+        auto now = DeviceService::Clock::time_point{};
+        auto transport = std::make_shared<ReplyTransport>();
+        auto discovery = std::make_shared<FakeDeviceDiscovery>();
+        discovery->addDevice({"WH-1000XM5", DeviceAddress("11:22:33:44:55:66"), true, true});
+        DeviceService service(transport, discovery, [&] { return now; });
+
+        service.startAutoConnect();
+        service.tick();
+        REQUIRE(service.isConnected());
+
+        for (int i = 0; i < 4; ++i) {
+            now += std::chrono::seconds(5);
+            service.tick();
+        }
+        REQUIRE(service.isConnected());
+        CHECK(service.activeDevice()->consecutiveNoAckTimeouts() == 0);
+        CHECK_FALSE(service.activeDevice()->isUnresponsive());
+
+        const size_t sentBefore = transport->sentFrames().size();
+        const auto res = JsonProtocol::execute({
+            {"version", 1}, {"id", 42}, {"method", "anc"}, {"params", {{"enabled", false}}}
+        }, service);
+        REQUIRE(res["ok"] == true);
+        const size_t sentAfterCmd = transport->sentFrames().size();
+        now += std::chrono::seconds(1);
+        service.tick();
+        CHECK(transport->sentFrames().size() == sentAfterCmd);
+        CHECK(sentAfterCmd > sentBefore);
+    }
+}
 TEST_CASE("Structured snapshots are escaped versioned and truthful", "[core][json]") {
     auto transport = std::make_shared<ReplyTransport>();
     auto discovery = std::make_shared<FakeDeviceDiscovery>();

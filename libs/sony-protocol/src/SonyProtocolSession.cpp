@@ -40,9 +40,15 @@ void SonyProtocolSession::start() {
         _streamBuffer.clear();
         _lastSeenDataSeq.reset();
         _unmatchedFrames.clear();
+        _awaitingAck = false;
         _hasAck = false;
         _pendingRequest.reset();
     }
+    {
+        std::lock_guard lock(_writeMtx);
+        _hasLastAckSent = false;
+    }
+    _consecutiveNoAckTimeouts.store(0);
     _startReader();
 }
 
@@ -54,11 +60,17 @@ void SonyProtocolSession::disconnect() noexcept {
         _transport->disconnect();
     }
     {
+        std::lock_guard lock(_writeMtx);
+        _hasLastAckSent = false;
+    }
+    _consecutiveNoAckTimeouts.store(0);
+    {
         std::lock_guard lock(_sessionMtx);
         _streamBuffer.clear();
         _lastSeenDataSeq.reset();
         _unmatchedFrames.clear();
         _pendingRequest.reset();
+        _awaitingAck = false;
         _hasAck = false;
         _sequence.store(0);
         _ackCv.notify_all();
@@ -196,21 +208,22 @@ void SonyProtocolSession::_parseStream(std::vector<SonyFrame>& outFrames) {
 void SonyProtocolSession::_handleDecodedFrame(const SonyFrame& frame) {
     if (frame.type == DataType::Ack) {
         Logger::debug(LogCategory::Session, "RX  ACK seq=" + std::to_string(frame.sequence));
+        _consecutiveNoAckTimeouts.store(0);
         std::lock_guard lock(_sessionMtx);
-        _hasAck = true;
-        if (frame.sequence <= 1) {
-            _sequence.store(frame.sequence);
+        if (_awaitingAck) {
+            _hasAck = true;
+            if (_pendingRequest) {
+                _pendingRequest->hasAck = true;
+            }
+            _ackCv.notify_all();
+            _responseCv.notify_all();
         }
-        if (_pendingRequest) {
-            _pendingRequest->hasAck = true;
-        }
-        _ackCv.notify_all();
-        _responseCv.notify_all();
         return;
     }
 
     if (frame.type == DataType::DataMdr) {
         Logger::logRx(frame.payload, Logger::describePayload(frame.payload));
+        _consecutiveNoAckTimeouts.store(0);
 
         // Send ACK back to device with toggled 1-bit sequence
         try {
@@ -291,6 +304,14 @@ void SonyProtocolSession::_sendAck(uint8_t seqNumber) {
 
 void SonyProtocolSession::_writeFrame(const SonyFrame& frame) {
     std::lock_guard lock(_writeMtx);
+    // Leave a brief gap after TX ACK so RFCOMM does not coalesce ACK and the next command.
+    if (frame.type == DataType::DataMdr && _hasLastAckSent) {
+        constexpr auto kPostAckGap = std::chrono::milliseconds(25);
+        const auto elapsed = std::chrono::steady_clock::now() - _lastAckSentAt;
+        if (elapsed < kPostAckGap) {
+            std::this_thread::sleep_for(kPostAckGap - elapsed);
+        }
+    }
     if (!_transport || !_transport->isConnected()) {
         throw SonyException(SonyErrorCode::Disconnected, "Transport not connected");
     }
@@ -303,6 +324,10 @@ void SonyProtocolSession::_writeFrame(const SonyFrame& frame) {
             auto n = _transport->send(byteSpan.subspan(sent));
             if (!n) throw SonyException(SonyErrorCode::Disconnected, "Bluetooth send returned EOF");
             sent += n;
+        }
+        if (frame.type == DataType::Ack) {
+            _lastAckSentAt = std::chrono::steady_clock::now();
+            _hasLastAckSent = true;
         }
     } catch (const SonyException& ex) {
         if (ex.code() != SonyErrorCode::Timeout) {
@@ -329,10 +354,26 @@ void SonyProtocolSession::send(const SonyFrame& frame, std::chrono::milliseconds
     {
         std::lock_guard lock(_sessionMtx);
         _expectedAckSeq = toSend.sequence;
+        _awaitingAck = true;
         _hasAck = false;
     }
 
-    _writeFrame(toSend);
+    try {
+        _writeFrame(toSend);
+    } catch (const SonyException& ex) {
+        if (ex.code() == SonyErrorCode::Timeout) {
+            _consecutiveNoAckTimeouts.fetch_add(1);
+        }
+        std::lock_guard lock(_sessionMtx);
+        _awaitingAck = false;
+        _hasAck = false;
+        throw;
+    } catch (...) {
+        std::lock_guard lock(_sessionMtx);
+        _awaitingAck = false;
+        _hasAck = false;
+        throw;
+    }
 
     auto deadline = std::chrono::steady_clock::now() + timeout;
     std::unique_lock lock(_sessionMtx);
@@ -340,13 +381,16 @@ void SonyProtocolSession::send(const SonyFrame& frame, std::chrono::milliseconds
         return !_running.load() || !isConnected() || _hasAck;
     });
 
+    const bool gotAck = _hasAck;
+    _awaitingAck = false;
+    _hasAck = false;
     if (!isConnected() || !_running.load()) {
         throw SonyException(SonyErrorCode::Disconnected, "Transport disconnected while waiting for ACK");
     }
-    if (!received || !_hasAck) {
+    if (!received || !gotAck) {
+        _consecutiveNoAckTimeouts.fetch_add(1);
         throw SonyException(SonyErrorCode::Timeout, "Timeout waiting for ACK");
     }
-    _hasAck = false;
 }
 
 SonyFrame SonyProtocolSession::sendAndAwaitResponse(
@@ -369,6 +413,7 @@ SonyFrame SonyProtocolSession::sendAndAwaitResponse(
     {
         std::lock_guard lock(_sessionMtx);
         _expectedAckSeq = toSend.sequence;
+        _awaitingAck = true;
         _hasAck = false;
         _pendingRequest = PendingRequest{
             .expectedOpcode = retOpcode,
@@ -392,7 +437,24 @@ SonyFrame SonyProtocolSession::sendAndAwaitResponse(
         }
     }
 
-    _writeFrame(toSend);
+    try {
+        _writeFrame(toSend);
+    } catch (const SonyException& ex) {
+        if (ex.code() == SonyErrorCode::Timeout) {
+            _consecutiveNoAckTimeouts.fetch_add(1);
+        }
+        std::lock_guard lock(_sessionMtx);
+        _awaitingAck = false;
+        _hasAck = false;
+        _pendingRequest.reset();
+        throw;
+    } catch (...) {
+        std::lock_guard lock(_sessionMtx);
+        _awaitingAck = false;
+        _hasAck = false;
+        _pendingRequest.reset();
+        throw;
+    }
 
     auto deadline = std::chrono::steady_clock::now() + timeout;
     std::unique_lock lock(_sessionMtx);
@@ -400,16 +462,21 @@ SonyFrame SonyProtocolSession::sendAndAwaitResponse(
         return !_running.load() || !isConnected() || (_pendingRequest && _pendingRequest->hasResponse);
     });
 
+    const bool gotAck = _hasAck || (_pendingRequest && _pendingRequest->hasAck);
+    _awaitingAck = false;
+    _hasAck = false;
     if (!isConnected() || !_running.load()) {
         _pendingRequest.reset();
         throw SonyException(SonyErrorCode::Disconnected, "Transport disconnected while waiting for response");
     }
     if (!received || !_pendingRequest || !_pendingRequest->hasResponse) {
         _pendingRequest.reset();
+        if (!gotAck) {
+            _consecutiveNoAckTimeouts.fetch_add(1);
+        }
         throw SonyException(SonyErrorCode::Timeout, "Timeout waiting for response from device");
     }
 
-    _hasAck = false;
     SonyFrame resp = std::move(_pendingRequest->response);
     _pendingRequest.reset();
     return resp;
@@ -435,6 +502,10 @@ uint8_t SonyProtocolSession::currentSequenceNumber() const noexcept {
 
 void SonyProtocolSession::setSequenceNumber(uint8_t seq) noexcept {
     _sequence.store(seq);
+}
+
+uint32_t SonyProtocolSession::consecutiveNoAckTimeouts() const noexcept {
+    return _consecutiveNoAckTimeouts.load();
 }
 
 } // namespace sony::protocol

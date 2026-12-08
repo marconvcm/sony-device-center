@@ -34,6 +34,7 @@ void DeviceBackend::start() {
                 _service->startAutoConnect();
             }
         }
+        subscribe();
         publish();
         discover();
         _timer = new QTimer(this);
@@ -61,7 +62,15 @@ DeviceBackend::Json DeviceBackend::request(const std::string& method, const Json
     }
     return response.at("data");
 }
-void DeviceBackend::publish() { emit snapshotReady(QByteArray::fromStdString(request("snapshot").dump()), _generation); }
+void DeviceBackend::publish() {
+    const auto bytes = QByteArray::fromStdString(request("snapshot").dump());
+    if (_generation == _lastSnapshotGeneration && bytes == _lastSnapshot) {
+        return;
+    }
+    _lastSnapshot = bytes;
+    _lastSnapshotGeneration = _generation;
+    emit snapshotReady(bytes, _generation);
+}
 void DeviceBackend::subscribe() {
     if (!_service) return;
     auto* device = _service->activeDevice();
@@ -84,7 +93,10 @@ void DeviceBackend::poll() {
     } catch (const std::exception& ex) {
         emit error(QString::fromUtf8(ex.what()), _generation);
         // In IPC mode a dead daemon must not leave the GUI displaying live data.
-        emit snapshotReady(QByteArray("{\"connected\":false,\"connectionState\":\"disconnected\"}"), _generation);
+        const QByteArray disconnected("{\"connected\":false,\"connectionState\":\"disconnected\"}");
+        _lastSnapshot = disconnected;
+        _lastSnapshotGeneration = _generation;
+        emit snapshotReady(disconnected, _generation);
     }
 }
 void DeviceBackend::command(QByteArray bytes, quint64 generation) {
@@ -94,7 +106,10 @@ void DeviceBackend::command(QByteArray bytes, quint64 generation) {
         const auto cmd = Json::parse(bytes.toStdString());
         const auto data = request(cmd.at("method").get<std::string>(), cmd.value("params",Json::object()));
         subscribe();
-        emit snapshotReady(QByteArray::fromStdString(data.dump()), _generation);
+        const auto snapshotBytes = QByteArray::fromStdString(data.dump());
+        _lastSnapshot = snapshotBytes;
+        _lastSnapshotGeneration = _generation;
+        emit snapshotReady(snapshotBytes, _generation);
     } catch (const std::exception& ex) { emit error(QString::fromUtf8(ex.what()), _generation); }
     emit completed(_generation);
 }

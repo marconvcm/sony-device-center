@@ -51,7 +51,7 @@ void SonyDevice::connect(const transport::DeviceAddress& address, std::string_vi
 
     {
         std::lock_guard lock(_stateMutex);
-        _state = {}; _refreshStep = 0;
+        _state = {}; _refreshStep = 3; _consecutiveErrors.clear();
         const auto& c = _capabilities;
         for (const auto& [name, supported] : std::initializer_list<std::pair<std::string, bool>>{
             {"battery",c.battery},{"noiseControl",c.noiseCancelling || c.ambientSound},
@@ -98,6 +98,24 @@ void SonyDevice::disconnect() noexcept {
 
 bool SonyDevice::isConnected() const noexcept {
     return _session && _session->isConnected();
+}
+
+uint32_t SonyDevice::consecutiveNoAckTimeouts() const noexcept {
+    return _session ? _session->consecutiveNoAckTimeouts() : 0;
+}
+
+bool SonyDevice::isUnresponsive() const noexcept {
+    return isConnected() && consecutiveNoAckTimeouts() >= 3;
+}
+
+bool SonyDevice::hasUnsettledFeatures() const {
+    std::lock_guard lock(_stateMutex);
+    for (const auto& [name, status] : _state.features) {
+        if (status.availability == "unknown" || status.availability == "stale") {
+            return true;
+        }
+    }
+    return false;
 }
 
 SonyProtocolVersion SonyDevice::protocolVersion() const noexcept {
@@ -167,8 +185,11 @@ void SonyDevice::_onNotification(const protocol::SonyFrame& frame) {
 
 void SonyDevice::refreshAll() {
     refreshBattery();
+    if (isUnresponsive()) return;
     refreshNoiseControl();
+    if (isUnresponsive()) return;
     refreshEqualizer();
+    if (isUnresponsive()) return;
     refreshDsee();
 }
 
@@ -346,43 +367,102 @@ void SonyDevice::setAdaptiveVolume(bool enabled) {
 
 void SonyDevice::_markSuccess(const std::string& feature) {
     std::lock_guard lock(_stateMutex);
+    _consecutiveErrors[feature] = 0;
     _state.features[feature] = {"valid", protocol::stateTimestamp(), {}};
 }
 void SonyDevice::_markError(const std::string& feature, const SonyException& ex) {
     std::lock_guard lock(_stateMutex);
     auto& status = _state.features[feature];
-    status.availability = ex.code() == SonyErrorCode::Unsupported ? "unsupported" : status.lastSuccessMs ? "stale" : "unknown";
+    auto& errs = _consecutiveErrors[feature];
+    ++errs;
+    const bool optionalSetting =
+        (feature == "speakToChat" || feature == "adaptiveVolume" || feature == "autoPowerOff");
+    if (ex.code() == SonyErrorCode::Unsupported) {
+        status.availability = "unsupported";
+    } else if (status.lastSuccessMs > 0) {
+        // Keep valid confirmed state across transient timeouts.
+        status.availability = (ex.code() == SonyErrorCode::Timeout && errs < 3) ? "valid" : "stale";
+    } else if (optionalSetting && ex.code() == SonyErrorCode::Timeout && errs >= 2 && isConnected()) {
+        // Firmware that ACKs without replying on optional settings should not stall polling every cycle.
+        status.availability = "unsupported";
+    } else {
+        status.availability = "unknown";
+    }
     status.error = ex.what();
 }
 void SonyDevice::refreshSettingsStep() {
     if (!_protocol || !isConnected()) return;
-    // Nine steps, each scheduled separately. Optional features are never probed
-    // on profiles that don't advertise them.
-    const auto step = _refreshStep++ % 9;
-    if (step == 0) { refreshNoiseControl(); return; }
-    if (step == 1) { refreshEqualizer(); return; }
-    if (step == 2) { refreshDsee(); return; }
-    std::string feature;
-    try {
-        if (step == 3 && _capabilities.codecInfo) {
-            feature = "codec"; auto value = _protocol->getCodec();
-            if (value.empty()) throw SonyException(SonyErrorCode::InvalidResponse, "Codec not reported");
-            std::lock_guard lock(_stateMutex); _state.codec = value; _markSuccess(feature);
-        } else if (step == 4 && _capabilities.firmwareInfo) {
-            feature = "firmware"; auto value = _protocol->getFirmwareVersion();
-            if (value.empty()) throw SonyException(SonyErrorCode::InvalidResponse, "Firmware not reported");
-            std::lock_guard lock(_stateMutex); _state.firmware = value; _markSuccess(feature);
-        } else if (step == 5 && _capabilities.speakToChat) {
-            feature = "speakToChat"; auto value = _protocol->getSpeakToChat();
-            std::lock_guard lock(_stateMutex); _state.speakToChat = value; _markSuccess(feature);
-        } else if (step == 6 && _capabilities.adaptiveVolume) {
-            feature = "adaptiveVolume"; auto value = _protocol->getAdaptiveVolume();
-            std::lock_guard lock(_stateMutex); _state.adaptiveVolume = value; _markSuccess(feature);
-        } else if (step == 7 && _capabilities.autoPowerOff) {
-            feature = "autoPowerOff"; auto value = _protocol->getAutoPowerOff();
-            std::lock_guard lock(_stateMutex); _state.autoPowerOff = value; _markSuccess(feature);
+    auto featureAvailability = [this](const char* name) {
+        std::lock_guard lock(_stateMutex);
+        auto it = _state.features.find(name);
+        return it == _state.features.end() ? std::string{} : it->second.availability;
+    };
+    auto pollable = [&featureAvailability](const char* name) {
+        return featureAvailability(name) != "unsupported";
+    };
+
+    // Execute at most one inquiry per call, advancing past disabled or static slots.
+    for (unsigned attempt = 0; attempt < 8; ++attempt) {
+        const auto step = _refreshStep++ % 8;
+        if (step == 0) {
+            if (_capabilities.noiseCancelling || _capabilities.ambientSound) {
+                refreshNoiseControl();
+                return;
+            }
+            continue;
         }
-    } catch (const SonyException& ex) { if (!feature.empty()) _markError(feature, ex); }
-    _dispatcher.dispatch(protocol::DeviceStateChanged{snapshot()});
+        if (step == 1) {
+            if (_capabilities.equalizer) {
+                refreshEqualizer();
+                return;
+            }
+            continue;
+        }
+        if (step == 2) {
+            if (_capabilities.dsee) {
+                refreshDsee();
+                return;
+            }
+            continue;
+        }
+        std::string feature;
+        bool queried = false;
+        try {
+            if (step == 3 && _capabilities.codecInfo) {
+                feature = "codec";
+                queried = true;
+                auto value = _protocol->getCodec();
+                if (value.empty()) throw SonyException(SonyErrorCode::InvalidResponse, "Codec not reported");
+                std::lock_guard lock(_stateMutex); _state.codec = value; _markSuccess(feature);
+            } else if (step == 4 && _capabilities.firmwareInfo && featureAvailability("firmware") != "valid") {
+                feature = "firmware";
+                queried = true;
+                auto value = _protocol->getFirmwareVersion();
+                if (value.empty()) throw SonyException(SonyErrorCode::InvalidResponse, "Firmware not reported");
+                std::lock_guard lock(_stateMutex); _state.firmware = value; _markSuccess(feature);
+            } else if (step == 5 && _capabilities.speakToChat && pollable("speakToChat")) {
+                feature = "speakToChat";
+                queried = true;
+                auto value = _protocol->getSpeakToChat();
+                std::lock_guard lock(_stateMutex); _state.speakToChat = value; _markSuccess(feature);
+            } else if (step == 6 && _capabilities.adaptiveVolume && pollable("adaptiveVolume")) {
+                feature = "adaptiveVolume";
+                queried = true;
+                auto value = _protocol->getAdaptiveVolume();
+                std::lock_guard lock(_stateMutex); _state.adaptiveVolume = value; _markSuccess(feature);
+            } else if (step == 7 && _capabilities.autoPowerOff && pollable("autoPowerOff")) {
+                feature = "autoPowerOff";
+                queried = true;
+                auto value = _protocol->getAutoPowerOff();
+                std::lock_guard lock(_stateMutex); _state.autoPowerOff = value; _markSuccess(feature);
+            }
+        } catch (const SonyException& ex) {
+            if (!feature.empty()) _markError(feature, ex);
+        }
+        if (queried) {
+            _dispatcher.dispatch(protocol::DeviceStateChanged{snapshot()});
+            return;
+        }
+    }
 }
 } // namespace sony::core

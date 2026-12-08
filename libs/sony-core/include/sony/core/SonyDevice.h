@@ -7,6 +7,8 @@
 #include "sony/protocol/SonyProtocolSession.h"
 #include "sony/transport/ITransport.h"
 
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -30,6 +32,9 @@ public:
     void disconnect() noexcept;
 
     [[nodiscard]] bool isConnected() const noexcept;
+    [[nodiscard]] uint32_t consecutiveNoAckTimeouts() const noexcept;
+    [[nodiscard]] bool isUnresponsive() const noexcept;
+    [[nodiscard]] bool hasUnsettledFeatures() const;
     [[nodiscard]] SonyProtocolVersion protocolVersion() const noexcept;
     [[nodiscard]] const std::string& name() const noexcept;
 
@@ -62,6 +67,7 @@ public:
 
 private:
     unsigned _refreshStep{0};
+    std::map<std::string, unsigned> _consecutiveErrors;
     void _markSuccess(const std::string& feature);
     void _markError(const std::string& feature, const SonyException& ex);
     void _setupSession();

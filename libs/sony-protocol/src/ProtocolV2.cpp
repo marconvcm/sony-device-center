@@ -38,7 +38,7 @@ void ProtocolV2::initDevice() {
             SonyFrame{ .type = DataType::DataMdr, .payload = {0x00, 0x00} },
             0x01,
             -1,
-            std::chrono::milliseconds(1000)
+            std::chrono::milliseconds(2500)
         );
     } catch (const SonyException&) {}
 }
@@ -46,6 +46,7 @@ void ProtocolV2::initDevice() {
 BatteryState ProtocolV2::getBattery() {
     // V2 battery request uses opcode 0x22
     BatteryState state;
+    bool sawTimeout = false;
 
     // 1. Single battery (over-ear / main): GET 22 00 -> RET 23 00 <level> <charging>
     try {
@@ -53,14 +54,24 @@ BatteryState ProtocolV2::getBattery() {
             SonyFrame{ .type = DataType::DataMdr, .payload = {0x22, 0x00} },
             0x23,
             0x00,
-            std::chrono::milliseconds(1000)
+            std::chrono::milliseconds(2000)
         );
         if (resp.payload.size() >= 4) {
             state.main = static_cast<int>(resp.payload[2]);
             state.charging = (resp.payload[3] == 1);
             if (!_detailedBattery) return state;
         }
-    } catch (const SonyException&) {}
+    } catch (const SonyException& ex) {
+        if (ex.code() == SonyErrorCode::Timeout) sawTimeout = true;
+    }
+
+    // Over-ear WH-1000XM6 does not expose valid TWS L/R or case battery.
+    if (!_detailedBattery && _noiseControlLayout == NoiseControlLayout::Wh1000Xm6) {
+        if (!state.main && sawTimeout) {
+            throw SonyException(SonyErrorCode::Timeout, "Timeout waiting for battery response");
+        }
+        return state;
+    }
 
     // 2. Dual L/R battery for TWS earbuds: GET 22 09 -> RET 23 09 <Llvl> <Lchg> <Rlvl> <Rchg>
     try {
@@ -68,7 +79,7 @@ BatteryState ProtocolV2::getBattery() {
             SonyFrame{ .type = DataType::DataMdr, .payload = {0x22, 0x09} },
             0x23,
             0x09,
-            std::chrono::milliseconds(1000)
+            std::chrono::milliseconds(2000)
         );
         if (resp.payload.size() >= 6) {
             state.left = static_cast<int>(resp.payload[2]);
@@ -76,7 +87,9 @@ BatteryState ProtocolV2::getBattery() {
             state.main = std::min(*state.left, *state.right);
             state.charging = (resp.payload[3] == 1 || resp.payload[5] == 1);
         }
-    } catch (const SonyException&) {}
+    } catch (const SonyException& ex) {
+        if (ex.code() == SonyErrorCode::Timeout) sawTimeout = true;
+    }
 
     // 3. Case battery for TWS earbuds: GET 22 0a -> RET 23 0a <level> <chg>
     try {
@@ -84,12 +97,18 @@ BatteryState ProtocolV2::getBattery() {
             SonyFrame{ .type = DataType::DataMdr, .payload = {0x22, 0x0a} },
             0x23,
             0x0a,
-            std::chrono::milliseconds(1000)
+            std::chrono::milliseconds(2000)
         );
         if (resp.payload.size() >= 4) {
             state.caseBattery = static_cast<int>(resp.payload[2]);
         }
-    } catch (const SonyException&) {}
+    } catch (const SonyException& ex) {
+        if (ex.code() == SonyErrorCode::Timeout) sawTimeout = true;
+    }
+
+    if (!state.main && !state.left && !state.right && !state.caseBattery && sawTimeout) {
+        throw SonyException(SonyErrorCode::Timeout, "Timeout waiting for battery response");
+    }
 
     return state;
 }
@@ -98,7 +117,7 @@ SonyFrame ProtocolV2::_queryNoiseControl() {
     const auto inquired = static_cast<uint8_t>(_noiseControlLayout);
     auto resp = _session.sendAndAwaitResponse(
         SonyFrame{ .type = DataType::DataMdr, .payload = {0x66, inquired} },
-        0x67, inquired, std::chrono::milliseconds(1000));
+        0x67, inquired, std::chrono::milliseconds(2000));
     if (!detail::decodeNoiseControl(resp.payload))
         throw SonyException(SonyErrorCode::InvalidResponse, "Malformed noise-control response");
     return resp;
@@ -144,7 +163,7 @@ EqualizerState ProtocolV2::getEqualizer() {
         SonyFrame{ .type = DataType::DataMdr, .payload = {0x56, inquired} },
         0x57,
         -1,
-        std::chrono::milliseconds(1000)
+        std::chrono::milliseconds(2000)
     );
 
     if (resp.payload.size() < 4 || resp.payload[1] != inquired)
@@ -220,7 +239,7 @@ bool ProtocolV2::getDsee() {
         SonyFrame{ .type = DataType::DataMdr, .payload = {0xe6, 0x01} },
         0xe7,
         0x01,
-        std::chrono::milliseconds(1000)
+        std::chrono::milliseconds(2000)
     );
     if (resp.payload.size() >= 3) {
         return resp.payload[2] != 0;
@@ -244,7 +263,7 @@ std::string ProtocolV2::getFirmwareVersion() {
         SonyFrame{ .type = DataType::DataMdr, .payload = {0x04, 0x02} },
         0x05,
         -1,
-        std::chrono::milliseconds(1000)
+        std::chrono::milliseconds(2000)
     );
     if (resp.payload.size() > 3) {
         return std::string(resp.payload.begin() + 3, resp.payload.end());
@@ -258,7 +277,7 @@ std::string ProtocolV2::getCodec() {
         SonyFrame{ .type = DataType::DataMdr, .payload = {0x12, 0x02} },
         0x13,
         -1,
-        std::chrono::milliseconds(1000)
+        std::chrono::milliseconds(2000)
     );
     if (resp.payload.size() >= 3) {
         return codecName(resp.payload[2]);
@@ -272,7 +291,7 @@ int ProtocolV2::getAutoPowerOff() {
         SonyFrame{ .type = DataType::DataMdr, .payload = {0x26, 0x05} },
         0x27,
         -1,
-        std::chrono::milliseconds(1000)
+        std::chrono::milliseconds(2000)
     );
     if (resp.payload.size() >= 4) {
         return apoIndexFromCode(resp.payload[2], resp.payload[3]);
@@ -300,7 +319,7 @@ bool ProtocolV2::getSpeakToChat() {
         SonyFrame{ .type = DataType::DataMdr, .payload = {0xf6, 0x0c} },
         0xf7,
         0x0c,
-        std::chrono::milliseconds(1000)
+        std::chrono::milliseconds(2000)
     );
     if (resp.payload.size() >= 3) {
         return resp.payload[2] == 0;
@@ -325,7 +344,7 @@ bool ProtocolV2::getAdaptiveVolume() {
         SonyFrame{ .type = DataType::DataMdr, .payload = {0xf6, 0x0a} },
         0xf7,
         0x0a,
-        std::chrono::milliseconds(1000)
+        std::chrono::milliseconds(1200)
     );
     if (resp.payload.size() >= 3) {
         return resp.payload[2] == 0;

@@ -220,3 +220,86 @@ TEST_CASE("SonyDevice unsolicited notification dispatch", "[core][device]") {
 
     dev.disconnect();
 }
+
+TEST_CASE("SonyDevice preserves valid state across transient timeouts and stops unanswered optional polls", "[core][device]") {
+    class Xm6PollFakeTransport : public FakeTransport {
+    public:
+        bool dropBatteryOnce{false};
+        int firmwareQueries{0};
+        int adaptiveVolumeQueries{0};
+        uint8_t respSeq{0};
+
+        size_t send(std::span<const std::byte> data) override {
+            const size_t sent = FakeTransport::send(data);
+            std::vector<uint8_t> bytes(data.size());
+            for (size_t i = 0; i < data.size(); ++i) bytes[i] = static_cast<uint8_t>(data[i]);
+            try {
+                auto frame = FrameCodec::decode(bytes);
+                if (frame.type != DataType::DataMdr || frame.payload.empty()) return sent;
+                queueIncoming(FrameCodec::encode(SonyFrame{
+                    .type = DataType::Ack,
+                    .sequence = static_cast<uint8_t>(1 - (frame.sequence & 1)),
+                    .payload = {}
+                }));
+                const auto& p = frame.payload;
+                std::vector<uint8_t> reply;
+                if (p[0] == 0x00) reply = {0x01, 0x00};
+                else if (p[0] == 0x22 && p.size() >= 2 && p[1] == 0x00) {
+                    if (dropBatteryOnce) dropBatteryOnce = false;
+                    else reply = {0x23, 0x00, 85, 0x00};
+                } else if (p[0] == 0x66 && p.size() >= 2) {
+                    reply = {0x67, p[1], 0x01, 0x01, 0x00, 0x00, 0x0a, 0x00, 0x00};
+                } else if (p[0] == 0x56 && p.size() >= 2 && p[1] == 0x04) {
+                    reply = {0x57, 0x04, 0xa0, 0x0a, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6};
+                } else if (p[0] == 0xe6 && p.size() >= 2 && p[1] == 0x01) {
+                    reply = {0xe7, 0x01, 0x01};
+                } else if (p[0] == 0x12) {
+                    reply = {0x13, 0x02, 0x02};
+                } else if (p[0] == 0x04) {
+                    ++firmwareQueries;
+                    reply = {0x05, 0x02, 0x05, '3', '.', '1', '.', '5'};
+                } else if (p[0] == 0xf6 && p.size() >= 2) {
+                    if (p[1] == 0x0c) reply = {0xf7, 0x0c, 0x01, 0x01};
+                    else if (p[1] == 0x0a) ++adaptiveVolumeQueries; // ACK only, no F7 0A response
+                } else if (p[0] == 0x26) {
+                    reply = {0x27, 0x05, 0x10, 0x00};
+                }
+                if (!reply.empty()) {
+                    queueIncoming(FrameCodec::encode(SonyFrame{
+                        .type = DataType::DataMdr,
+                        .sequence = static_cast<uint8_t>(respSeq++ & 1),
+                        .payload = std::move(reply)
+                    }));
+                }
+            } catch (...) {}
+            return sent;
+        }
+    };
+
+    auto transport = std::make_shared<Xm6PollFakeTransport>();
+    SonyDevice dev(transport, SonyProtocolVersion::V2);
+    dev.connect(DeviceAddress("11:22:33:44:55:66"), "WH-1000XM6");
+    REQUIRE(dev.snapshot()->features.at("battery").availability == "valid");
+
+    // 1. Single transient Timeout on battery must NOT wipe availability to stale
+    transport->dropBatteryOnce = true;
+    dev.refreshBattery();
+    CHECK(dev.snapshot()->features.at("battery").availability == "valid");
+
+    // 2. Repeated unanswered 0xF6 0x0A polls mark adaptiveVolume unsupported and stop future polling,
+    // while static firmware is queried only once across subsequent cycles.
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        for (int step = 0; step < 8; ++step) {
+            dev.refreshSettingsStep();
+        }
+    }
+    CHECK(transport->firmwareQueries == 1);
+    CHECK(transport->adaptiveVolumeQueries == 2);
+    CHECK(dev.snapshot()->features.at("firmware").availability == "valid");
+    CHECK(dev.snapshot()->features.at("adaptiveVolume").availability == "unsupported");
+    CHECK_FALSE(dev.hasUnsettledFeatures());
+
+    // 3. Disconnecting still marks previously valid features as stale
+    dev.disconnect();
+    CHECK(dev.snapshot()->features.at("battery").availability == "stale");
+}

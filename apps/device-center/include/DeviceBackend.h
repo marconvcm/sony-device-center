@@ -38,7 +38,8 @@ private:
     core::IpcClient _ipc;
     bool _usingIpc{false}, _stopped{false}, _incompatible{false};
     QTimer* _timer{nullptr};
-    quint64 _generation{0}, _requestId{0};
+    quint64 _generation{0}, _requestId{0}, _lastSnapshotGeneration{0};
+    QByteArray _lastSnapshot;
     core::SonyDevice* _subscribed{nullptr};
     protocol::DeviceEventDispatcher::SubscriptionId _subscription{0};
     std::atomic<bool> _notificationPending{false};

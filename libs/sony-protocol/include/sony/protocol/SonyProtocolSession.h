@@ -38,14 +38,14 @@ public:
     [[nodiscard]] bool isConnected() const noexcept;
 
     // Send a frame and wait for device ACK
-    void send(const SonyFrame& frame, std::chrono::milliseconds timeout = std::chrono::milliseconds(2000));
+    void send(const SonyFrame& frame, std::chrono::milliseconds timeout = std::chrono::milliseconds(2500));
 
     // Send a request and await matching response frame (skipping unrelated notifications and ACK)
     SonyFrame sendAndAwaitResponse(
         const SonyFrame& request,
         uint8_t retOpcode,
         int retSubtype = -1,
-        std::chrono::milliseconds timeout = std::chrono::milliseconds(2000));
+        std::chrono::milliseconds timeout = std::chrono::milliseconds(2500));
 
     // Register a callback for unsolicited notifications
     void onNotification(NotificationCallback callback);
@@ -55,6 +55,7 @@ public:
     [[nodiscard]] uint8_t currentSequenceNumber() const noexcept;
     void setSequenceNumber(uint8_t seq) noexcept;
 
+    [[nodiscard]] uint32_t consecutiveNoAckTimeouts() const noexcept;
     [[nodiscard]] transport::ITransport* transport() const noexcept;
 
 private:
@@ -78,6 +79,7 @@ private:
     mutable std::mutex _sessionMtx;
 
     std::atomic<uint8_t> _sequence{0};
+    std::atomic<uint32_t> _consecutiveNoAckTimeouts{0};
 
     // Buffer for assembling stream into frames
     std::vector<uint8_t> _streamBuffer;
@@ -94,6 +96,7 @@ private:
 
     std::optional<PendingRequest> _pendingRequest;
     std::deque<SonyFrame> _unmatchedFrames;
+    bool _awaitingAck{false};
     bool _hasAck{false};
     uint8_t _expectedAckSeq{0};
 
@@ -104,6 +107,9 @@ private:
 
     // Last seen incoming sequence for duplicate detection
     std::optional<uint8_t> _lastSeenDataSeq;
+
+    bool _hasLastAckSent{false};
+    std::chrono::steady_clock::time_point _lastAckSentAt{};
 };
 
 } // namespace sony::protocol
