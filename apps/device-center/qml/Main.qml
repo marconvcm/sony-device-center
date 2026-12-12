@@ -29,6 +29,7 @@ ApplicationWindow {
     }
 
     property int navIndex: 0
+    onNavIndexChanged: if (navIndex === 4) controller.refreshDiscoveredDevices()
 
     // Reactive i18n helper
     function tr(key) {
@@ -383,7 +384,7 @@ ApplicationWindow {
         value: confirmedValue
         Connections {
             target: controller
-            function onStateChanged() { sl.value = Qt.binding(function() { return sl.confirmedValue }) }
+            function onStateChanged() { if (!sl.pressed) sl.value = Qt.binding(function() { return sl.confirmedValue }) }
         }
         implicitHeight: 26
         hoverEnabled: true
@@ -461,11 +462,12 @@ ApplicationWindow {
             value: band.value
             Connections {
                 target: controller
-                function onStateChanged() { vs.value = Qt.binding(function() { return band.value }) }
+                function onStateChanged() { if (!vs.pressed) vs.value = Qt.binding(function() { return band.value }) }
             }
             implicitWidth: 34
             hoverEnabled: true
-            onMoved: band.moved(value)
+            onMoved: if (!pressed || !controller.wfXm6) band.moved(value)
+            onPressedChanged: if (!pressed && controller.wfXm6 && Math.round(value) !== band.value) band.moved(value)
 
             background: Rectangle {
                 x: vs.leftPadding + vs.availableWidth / 2 - width / 2
@@ -903,6 +905,8 @@ ApplicationWindow {
                                 text: "L " + (controller.batteryLeft >= 0 ? controller.batteryLeft + "%" : "—")
                                     + " · R " + (controller.batteryRight >= 0 ? controller.batteryRight + "%" : "—")
                                     + " · Case " + (controller.batteryCase >= 0 ? controller.batteryCase + "%" : "—")
+                                    + (controller.caseCharging ? window.tr(" (charging at last sync)") : "")
+                                    + (controller.firmware.length ? " · FW " + controller.firmware : "")
                                 color: window.txtDim
                                 font.pixelSize: 12
                             }
@@ -1305,7 +1309,9 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 from: 1; to: 20; stepSize: 1
                                 confirmedValue: controller.ambientLevel
-                                onMoved: controller.setAmbient(Math.round(value), voiceSwitch.checked)
+                                onMoved: if (!pressed || !controller.wfXm6) controller.setAmbient(Math.round(value), voiceSwitch.checked)
+                                onPressedChanged: if (!pressed && controller.wfXm6 && Math.round(value) !== confirmedValue)
+                                    controller.setAmbient(Math.round(value), voiceSwitch.checked)
                             }
 
                             RowLayout {
@@ -1376,7 +1382,17 @@ ApplicationWindow {
                         spacing: 8
 
                         Repeater {
-                            model: controller.tenBandEqualizer ? [
+                            model: controller.wfXm6 ? [
+                                { id: 0x00, name: "Off" },
+                                { id: 0x30, name: "Heavy" },
+                                { id: 0x31, name: "Clear" },
+                                { id: 0x32, name: "Hard" },
+                                { id: 0x33, name: "Soft" },
+                                { id: 0x20, name: "Game" },
+                                { id: 0xa0, name: "Manual" },
+                                { id: 0xa1, name: "Custom 1" },
+                                { id: 0xa2, name: "Custom 2" }
+                            ] : controller.tenBandEqualizer ? [
                                 { id: 0x00, name: "Off" },
                                 { id: 0xa0, name: "Custom" }
                             ] : [
@@ -1492,6 +1508,7 @@ ApplicationWindow {
                                         from: controller.tenBandEqualizer ? 0 : -10
                                         to: controller.tenBandEqualizer ? 12 : 10
                                         stepSize: 1
+                                        enabled: !controller.wfXm6 || (!controller.busy && controller.equalizerBands.length === 10 && controller.equalizerPreset >= 0)
                                         signedValues: !controller.tenBandEqualizer
                                         label: modelData
                                         value: (controller.equalizerBands && controller.equalizerBands[index] !== undefined)
@@ -1619,7 +1636,8 @@ ApplicationWindow {
                                 readonly property var availability: controller.featureStatus[featureKey]
                                 readonly property bool known: controller.connected && availability && availability.availability === "valid"
                                 readonly property bool supported: modelData.key === "dsee" ? controller.hasDsee : modelData.key === "speak" ? controller.hasSpeakToChat : controller.hasAdaptiveVolume
-                                enabled: supported && controller.connected
+                                enabled: supported && known && !controller.busy
+                                visible: !controller.wfXm6 || supported
                                 readonly property bool on: modelData.key === "dsee" ? controller.dsee
                                                          : modelData.key === "speak" ? controller.speakToChat
                                                          : controller.adaptiveVolume
@@ -1736,17 +1754,21 @@ ApplicationWindow {
 
                                 ComboBox {
                                     id: powerCombo
-                                    implicitWidth: 134
+                                    implicitWidth: controller.wfXm6 ? 168 : 134
                                     implicitHeight: 38
-                                    model: ["Off", "5 Minutes", "15 Minutes", "30 Minutes", "1 Hour", "3 Hours"]
-                                    currentIndex: controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? controller.autoPowerOff : -1
+                                    model: controller.wfXm6 ? [window.tr("Off"), window.tr("When removed")]
+                                        : ["Off", "5 Minutes", "15 Minutes", "30 Minutes", "1 Hour", "3 Hours"]
+                                    enabled: controller.connected && !controller.busy && confirmedIndex >= 0
+                                    readonly property int confirmedIndex: !controller.featureStatus.autoPowerOff || controller.featureStatus.autoPowerOff.availability !== "valid" ? -1
+                                        : controller.wfXm6 ? (controller.autoPowerOff === 5 ? 1 : 0) : controller.autoPowerOff
+                                    currentIndex: confirmedIndex
                                     Connections {
                                         target: controller
                                         function onStateChanged() { powerCombo.currentIndex = Qt.binding(function() {
-                                            return controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? controller.autoPowerOff : -1
+                                            return powerCombo.confirmedIndex
                                         }) }
                                     }
-                                    onActivated: controller.setAutoPowerOff(index)
+                                    onActivated: controller.setAutoPowerOff(controller.wfXm6 && index === 1 ? 5 : index)
 
                                     background: Rectangle {
                                         radius: 11
@@ -1823,7 +1845,7 @@ ApplicationWindow {
                             delegate: Card {
                                 id: devCard
                                 required property var modelData
-                                readonly property bool current: modelData.name === controller.deviceName
+                                readonly property bool current: controller.connected && modelData.address.toUpperCase() === controller.deviceAddress.toUpperCase()
 
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 84

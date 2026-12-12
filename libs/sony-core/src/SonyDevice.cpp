@@ -3,8 +3,24 @@
 #include "sony/protocol/ProtocolV1.h"
 #include "sony/protocol/ProtocolV2.h"
 #include "sony/transport/Logger.h"
+#include <chrono>
+#include <thread>
 
 namespace sony::core {
+namespace {
+// A transport ACK only says that a frame arrived. The earbuds can ignore
+// a setting, and an Off transition can take about 300 ms to settle.
+template<class Read, class Matches>
+auto readBack(Read read, Matches matches, const char* feature) {
+    for (int delayMs : {60, 120, 220, 280}) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+        auto value = read();
+        if (matches(value)) return value;
+    }
+    throw SonyException(SonyErrorCode::InvalidResponse,
+                        std::string("Headphones did not confirm ") + feature);
+}
+} // namespace
 
 SonyDevice::SonyDevice(
     std::shared_ptr<transport::ITransport> transport,
@@ -137,7 +153,8 @@ void SonyDevice::_setupSession() {
     } else {
         _protocol = std::make_unique<protocol::ProtocolV2>(*_session, _capabilities.tenBandEqualizer,
                                                            _capabilities.noiseControlLayout,
-            _profile.model == protocol::SonyModel::WF1000XM4);
+            _profile.model == protocol::SonyModel::WF1000XM4,
+            _profile.model == protocol::SonyModel::WF1000XM6);
     }
 
     _session->onNotification([this](const protocol::SonyFrame& frame) {
@@ -152,7 +169,20 @@ void SonyDevice::_onNotification(const protocol::SonyFrame& frame) {
     std::string feature;
     {
         std::lock_guard lock(_stateMutex);
-        if (!_dispatcher.parseNotificationPayload(frame.payload, _state, false)) return;
+        const bool wf = _profile.model == protocol::SonyModel::WF1000XM6;
+        const auto& p = frame.payload;
+        if (wf && p.size() >= 2) {
+            if ((p[0] == 0x57 || p[0] == 0x59) &&
+                (p.size() != 14 || p[1] != 0x04 || p[3] != 10)) return;
+            if ((p[0] == 0x67 || p[0] == 0x69) && (p[1] != 0x19 || p.size() != 9)) return;
+        }
+        if (p.size() < 2 || !_dispatcher.parseNotificationPayload(p, _state, false)) return;
+        if (wf && p.size() >= 4 && p[1] == 0x0a && (p[0] == 0x25 || p[0] == 0x23)) {
+            if (p[2] == 0 || p[2] > 100) _state.battery.caseBattery.reset();
+            _state.battery.caseCharging = _state.battery.caseBattery.has_value() && p[3] == 1;
+        }
+        if (wf && p[1] == 0x19 && (p[0] == 0x67 || p[0] == 0x69))
+            _state.noiseControl.ambientLevel = p[6];
         const auto opcode = frame.payload[0];
         feature = (opcode == 0x23 || opcode == 0x25) ? "battery" :
             (opcode == 0x67 || opcode == 0x69) ? "noiseControl" : "equalizer";
@@ -170,6 +200,12 @@ void SonyDevice::refreshAll() {
     refreshNoiseControl();
     refreshEqualizer();
     refreshDsee();
+    if (_profile.model == protocol::SonyModel::WF1000XM6) {
+        // The direct CLI and the first GUI snapshot also need these readings.
+        _refreshStep = 3;
+        for (unsigned i = 0; i < 5; ++i) refreshSettingsStep();
+        _refreshStep = 0;
+    }
 }
 
 void SonyDevice::refreshBattery() {
@@ -248,12 +284,18 @@ void SonyDevice::refreshDsee() {
 void SonyDevice::setNoiseControl(const protocol::NoiseControlState& nc) {
     if (!_protocol) return;
     _protocol->setNoiseControl(nc);
+    auto confirmed = nc;
+    if (_profile.model == protocol::SonyModel::WF1000XM6)
+        confirmed = readBack([&]{ return _protocol->getNoiseControl(); }, [&](const auto& v) {
+            return v.mode == nc.mode && (nc.mode != protocol::NoiseControlMode::Ambient ||
+                (v.ambientLevel == nc.ambientLevel && v.focusOnVoice == nc.focusOnVoice));
+        }, "noise control");
     {
         std::lock_guard lock(_stateMutex);
-        _state.noiseControl = nc;
+        _state.noiseControl = confirmed;
         _markSuccess("noiseControl");
     }
-    _dispatcher.dispatch(protocol::NoiseControlChanged{nc});
+    _dispatcher.dispatch(protocol::NoiseControlChanged{confirmed});
     _dispatcher.dispatch(protocol::DeviceStateChanged{snapshot()});
 }
 
@@ -276,10 +318,19 @@ void SonyDevice::setAmbient(int level, bool focusOnVoice) {
 void SonyDevice::setEqualizerPreset(int preset) {
     if (preset < 0 || preset > 255) return;
     if (!_protocol) return;
+    const bool wf = _profile.model == protocol::SonyModel::WF1000XM6;
+    // IDs returned by GET 50 04 00 on firmware 2.0.5.
+    if (wf && !(preset == 0 || preset == 0x20 || (preset >= 0x30 && preset <= 0x33) ||
+                (preset >= 0xa0 && preset <= 0xa2)))
+        throw SonyException(SonyErrorCode::Unsupported, "Unsupported WF-XM6 equalizer preset");
     _protocol->setEqualizerPreset(preset);
+    auto confirmed = snapshot()->equalizer;
+    confirmed.preset = preset;
+    if (wf) confirmed = readBack([&]{ return _protocol->getEqualizer(); },
+        [&](const auto& v){ return v.preset == preset; }, "equalizer preset");
     {
         std::lock_guard lock(_stateMutex);
-        _state.equalizer.preset = preset;
+        _state.equalizer = confirmed;
         _markSuccess("equalizer");
     }
     _dispatcher.dispatch(protocol::EqualizerChanged{snapshot()->equalizer});
@@ -289,11 +340,13 @@ void SonyDevice::setEqualizerPreset(int preset) {
 void SonyDevice::setEqualizerCustom(int clearBass, const std::vector<int>& bands) {
     if (!_protocol) return;
     _protocol->setEqualizerCustom(clearBass, bands);
+    protocol::EqualizerState confirmed{0xa0, clearBass, bands};
+    if (_profile.model == protocol::SonyModel::WF1000XM6)
+        confirmed = readBack([&]{ return _protocol->getEqualizer(); },
+            [&](const auto& v){ return v.preset == 0xa0 && v.bands == bands; }, "equalizer bands");
     {
         std::lock_guard lock(_stateMutex);
-        _state.equalizer.preset = 0xa0; // MANUAL
-        _state.equalizer.clearBass = clearBass;
-        _state.equalizer.bands = bands;
+        _state.equalizer = confirmed;
         _markSuccess("equalizer");
     }
     _dispatcher.dispatch(protocol::EqualizerChanged{snapshot()->equalizer});
@@ -303,6 +356,9 @@ void SonyDevice::setEqualizerCustom(int clearBass, const std::vector<int>& bands
 void SonyDevice::setDsee(bool enabled) {
     if (!_protocol) return;
     _protocol->setDsee(enabled);
+    if (_profile.model == protocol::SonyModel::WF1000XM6)
+        readBack([&]{ return _protocol->getDsee(); },
+            [&](auto v){ return v == enabled; }, "DSEE");
     {
         std::lock_guard lock(_stateMutex);
         _state.dsee = enabled;
@@ -314,6 +370,9 @@ void SonyDevice::setDsee(bool enabled) {
 void SonyDevice::setAutoPowerOff(int index) {
     if (!_protocol) return;
     _protocol->setAutoPowerOff(index);
+    if (_profile.model == protocol::SonyModel::WF1000XM6)
+        readBack([&]{ return _protocol->getAutoPowerOff(); },
+            [&](auto v){ return v == index; }, "auto power-off");
     {
         std::lock_guard lock(_stateMutex);
         _state.autoPowerOff = index;
@@ -325,6 +384,9 @@ void SonyDevice::setAutoPowerOff(int index) {
 void SonyDevice::setSpeakToChat(bool enabled) {
     if (!_protocol) return;
     _protocol->setSpeakToChat(enabled);
+    if (_profile.model == protocol::SonyModel::WF1000XM6)
+        readBack([&]{ return _protocol->getSpeakToChat(); },
+            [&](auto v){ return v == enabled; }, "Speak-to-Chat");
     {
         std::lock_guard lock(_stateMutex);
         _state.speakToChat = enabled;
@@ -335,6 +397,8 @@ void SonyDevice::setSpeakToChat(bool enabled) {
 
 void SonyDevice::setAdaptiveVolume(bool enabled) {
     if (!_protocol) return;
+    if (_profile.model == protocol::SonyModel::WF1000XM6)
+        throw SonyException(SonyErrorCode::Unsupported, "Adaptive Volume unavailable on WF-XM6");
     _protocol->setAdaptiveVolume(enabled);
     {
         std::lock_guard lock(_stateMutex);

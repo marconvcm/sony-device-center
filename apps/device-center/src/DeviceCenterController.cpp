@@ -87,6 +87,7 @@ void DeviceCenterController::_applySnapshot(const QByteArray& data) {
     _batteryRight = _connected && valid("battery") ? battery.value("right").toInt(-1) : -1;
     _batteryCase = _connected && valid("battery") ? battery.value("case").toInt(-1) : -1;
     _isCharging = _connected && battery.value("charging").toBool();
+    _caseCharging = _connected && battery.value("caseCharging").toBool();
     const auto nc = s.value("noiseControl").toObject();
     _noiseControlMode = _connected && valid("noiseControl") ? nc.value("mode").toString() : "unknown";
     _ambientLevel = nc.value("ambientLevel").toInt(); _focusOnVoice = nc.value("focusOnVoice").toBool();
@@ -96,6 +97,7 @@ void DeviceCenterController::_applySnapshot(const QByteArray& data) {
     _clearBass = eq.value("clearBass").toInt(); _equalizerBands = eq.value("bands").toArray().toVariantList();
     _dsee = s.value("dsee").toBool(); _speakToChat = s.value("speakToChat").toBool();
     _adaptiveVolume = s.value("adaptiveVolume").toBool(); _autoPowerOff = s.value("autoPowerOff").toInt();
+    _firmware = _connected && valid("firmware") ? s.value("firmware").toString() : QString{};
     _codec = _connected && valid("codec") ? s.value("codec").toString("Unknown") : "Unknown";
     emit stateChanged(); emit capabilitiesChanged();
 }

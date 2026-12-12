@@ -6,7 +6,10 @@
 namespace sony::protocol::detail {
 // Shared decoding keeps GET replies and unsolicited notifications consistent.
 inline std::optional<NoiseControlState> decodeNoiseControl(std::span<const uint8_t> p) {
-    if (p.size() < 7 || (p[0] != 0x67 && p[0] != 0x69) || p[2] != 1) return {};
+    if (p.size() < 7 || (p[0] != 0x67 && p[0] != 0x69)) return {};
+    if (p[2] != 1 && !(p[0] == 0x69 && p[1] == 0x19 && p[2] == 0)) return {};
+    if (p[1] == 0x19 && (p[3] > 1 || p[4] > 1 || p[5] > 1 || p[6] > 20))
+        return {};
     size_t voice = 5, level = 6;
     if (p[1] == 0x15) {
         if (p.size() != 8) return {};

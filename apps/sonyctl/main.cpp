@@ -32,6 +32,8 @@ void printHelp() {
               << "  eq get                     Display active Equalizer preset and band levels\n"
               << "  eq preset <name>           Set Equalizer preset (bright, bass-boost, vocal, etc.)\n"
               << "  eq custom <cb> <b1..b5>    Apply custom Clear Bass (-10..10) and 5 EQ bands\n"
+              << "  eq custom <b1..b10>        XM6: ten bands (0..12), no separate Clear Bass\n"
+              << "  eq preset <name>           WF-XM6: off, heavy, clear, hard, soft, game, manual, custom1, custom2\n"
               << "  eq <preset>                Shorthand for eq preset <preset>\n"
               << "  dsee on|off|auto           Toggle DSEE sound enhancement\n"
               << "  apo <0-5>                  Set Auto-Power-Off duration preset index\n"

@@ -31,7 +31,7 @@ enum class SonyModel
     LinkBudsS
 };
 
-enum class NoiseControlLayout : uint8_t { Standard = 0x17, Wf1000Xm4 = 0x15, Wh1000Xm6 = 0x19 };
+enum class NoiseControlLayout : uint8_t { Standard = 0x17, Wf1000Xm4 = 0x15, Xm6 = 0x19, Wh1000Xm6 = Xm6 };
 
 struct DeviceCapabilities
 {
@@ -49,7 +49,7 @@ struct DeviceCapabilities
     // Clear Bass layout (inquired type 0x00/0x01). Verified on the WH-1000XM6
     // via a Sound Connect btsnoop capture -- see issue #10.
     bool tenBandEqualizer = false;
-    // Model-specific GET layouts; XM6 retains the standard 0x17 SET path.
+    // GET subtype. WF-XM6 also requires a full nine-byte 0x19 SET.
     NoiseControlLayout noiseControlLayout = NoiseControlLayout::Standard;
 
     bool dsee = false;

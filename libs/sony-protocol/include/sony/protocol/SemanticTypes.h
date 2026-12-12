@@ -13,6 +13,9 @@ struct BatteryState {
     std::optional<int> right;
     std::optional<int> caseBattery;
     bool charging{false};
+    // Reported by the earbuds at the last case sync. Never treat it as
+    // a live charging indication for either earbud.
+    bool caseCharging{false};
 };
 
 enum class NoiseControlMode {

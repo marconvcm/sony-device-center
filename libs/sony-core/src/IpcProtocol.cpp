@@ -181,9 +181,13 @@ IpcResponse IpcProtocol::execute(const IpcCommand& cmd, IDeviceService& service)
             }
             if (snap->battery.left) oss << "Left: " << *snap->battery.left << "%\n";
             if (snap->battery.right) oss << "Right: " << *snap->battery.right << "%\n";
-            if (snap->battery.caseBattery) oss << "Case: " << *snap->battery.caseBattery << "%\n";
+            if (snap->battery.caseBattery) oss << "Case: " << *snap->battery.caseBattery << "%"
+                << (snap->battery.caseCharging ? " (charging at last sync)" : "") << "\n";
+            const bool wf = dev->profile().model == protocol::SonyModel::WF1000XM6;
+            if (wf && !snap->battery.caseBattery) oss << "Case: --\n";
             oss << "\nNoise Control:\n  ";
-            if (snap->noiseControl.mode == protocol::NoiseControlMode::NoiseCancelling) {
+            if (wf && snap->features.at("noiseControl").availability != "valid") oss << "Unknown\n";
+            else if (snap->noiseControl.mode == protocol::NoiseControlMode::NoiseCancelling) {
                 oss << "Noise Cancelling\n";
             } else if (snap->noiseControl.mode == protocol::NoiseControlMode::Ambient) {
                 oss << "Ambient (Level " << snap->noiseControl.ambientLevel << ")\n";
@@ -191,6 +195,13 @@ IpcResponse IpcProtocol::execute(const IpcCommand& cmd, IDeviceService& service)
                 oss << "Off\n";
             }
 
+            if (wf) {
+                const auto valid = [&](const char* feature){ return snap->features.at(feature).availability == "valid"; };
+                oss << "Equalizer: " << (valid("equalizer") ? presetToString(snap->equalizer.preset) : "Unknown")
+                    << "\nDSEE: " << (!valid("dsee") ? "Unknown" : snap->dsee ? "Auto" : "Off")
+                    << "\nSpeak-to-Chat: " << (!valid("speakToChat") ? "Unknown" : snap->speakToChat ? "On" : "Off")
+                    << "\nAuto power-off: " << (!valid("autoPowerOff") ? "Unknown" : snap->autoPowerOff == 5 ? "When removed" : "Off") << "\n";
+            }
             oss << "\nCapabilities:\n";
             const auto& caps = dev->capabilities();
             if (caps.noiseCancelling) oss << "  ANC\n";
@@ -212,7 +223,10 @@ IpcResponse IpcProtocol::execute(const IpcCommand& cmd, IDeviceService& service)
             if (snap->battery.left.has_value() && snap->battery.right.has_value()) {
                 oss << "Left: " << *snap->battery.left << "%, Right: " << *snap->battery.right << "%";
                 if (snap->battery.caseBattery.has_value()) {
-                    oss << ", Case: " << *snap->battery.caseBattery << "%";
+                    oss << ", Case: " << *snap->battery.caseBattery << "%"
+                        << (snap->battery.caseCharging ? " (charging at last sync)" : "");
+                } else if (dev->profile().model == protocol::SonyModel::WF1000XM6) {
+                    oss << ", Case: --";
                 }
             } else if (snap->battery.main.has_value()) {
                 oss << "Battery: " << *snap->battery.main << "%";

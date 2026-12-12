@@ -27,7 +27,14 @@ const std::vector<EqualizerPresetInfo>& equalizerPresets() noexcept {
         {EqualizerPreset::TrebleBoost, "treble-boost", "Treble Boost"},
         {EqualizerPreset::BassBoost,   "bass-boost",   "Bass Boost"},
         {EqualizerPreset::Speech,      "speech",       "Speech"},
+        {EqualizerPreset::Game,        "game",         "Game"},
+        {EqualizerPreset::Heavy,       "heavy",        "Heavy"},
+        {EqualizerPreset::Clear,       "clear",        "Clear"},
+        {EqualizerPreset::Hard,        "hard",         "Hard"},
+        {EqualizerPreset::Soft,        "soft",         "Soft"},
         {EqualizerPreset::Manual,      "manual",       "Manual"},
+        {EqualizerPreset::Custom1,     "custom1",      "Custom 1"},
+        {EqualizerPreset::Custom2,     "custom2",      "Custom 2"},
     };
     return kPresets;
 }

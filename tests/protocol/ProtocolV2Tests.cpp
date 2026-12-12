@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include "sony/protocol/ProtocolV2.h"
+#include "sony/protocol/DeviceProfileRegistry.h"
 #include "sony/protocol/FrameCodec.h"
 #include "sony/transport/FakeTransport.h"
 #include "ReplyingFakeTransport.h"
@@ -318,5 +319,75 @@ TEST_CASE("ProtocolV2: WF-1000XM4 collects TWS records after an aggregate reply"
         CHECK(state.left == 92); CHECK(state.right == 90);
         CHECK(state.main == 90); CHECK(state.charging);
         CHECK_FALSE(state.caseBattery);
+    }
+}
+
+// WF-1000XM6 firmware 2.0.5. The in-ear and over-ear XM6 profiles differ.
+TEST_CASE("WF-XM6 identifies ten bands and excludes unanswered auto volume", "[protocol][wf-xm6]") {
+    auto profile = DeviceProfileRegistry::getProfileForDevice("WF-1000XM6");
+    CHECK(profile.model == SonyModel::WF1000XM6);
+    CHECK(profile.capabilities.noiseControlLayout == NoiseControlLayout::Xm6);
+    CHECK(profile.capabilities.dualBattery);
+    CHECK(profile.capabilities.tenBandEqualizer);
+    CHECK_FALSE(profile.capabilities.clearBass);
+    CHECK_FALSE(profile.capabilities.adaptiveVolume);
+}
+
+TEST_CASE("WF-XM6 uses the observed V2 wire formats", "[protocol][wf-xm6]") {
+    ReplyingFakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+    ProtocolV2 v2(session, true, NoiseControlLayout::Xm6, true, true);
+    uint8_t seq = 0;
+    auto reply = [&](std::vector<uint8_t> payload) {
+        seq ^= 1;
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=seq},
+            SonyFrame{.type=DataType::DataMdr, .sequence=seq, .payload=std::move(payload)}});
+    };
+    SECTION("Read left and right even after aggregate success and ignore a case threshold") {
+        reply({0x23,0,40,0});
+        reply({0x23,9,45,0,40,0,100,100});
+        reply({0x23,10,0,1,30});
+        const auto b = v2.getBattery();
+        CHECK(b.main == 40);
+        CHECK(b.left == 45);
+        CHECK(b.right == 40);
+        CHECK_FALSE(b.caseBattery);
+        CHECK_FALSE(b.caseCharging);
+        reply({0x23,0,40,0});
+        reply({0x23,9,45,0,40,0,100,100});
+        reply({0x23,10,33,1,30});
+        const auto synced = v2.getBattery();
+        CHECK(synced.caseBattery == 33);
+        CHECK(synced.caseCharging);
+        CHECK_FALSE(synced.charging);
+    }
+    SECTION("Remember ambient parameters in ANC and use a full nine-byte SET") {
+        reply({0x67,0x19,1,1,0,0,20,0,0});
+        const auto nc = v2.getNoiseControl();
+        CHECK(nc.mode == NoiseControlMode::NoiseCancelling);
+        CHECK(nc.ambientLevel == 20);
+        reply({0x67,0x19,1,1,0,0,20,0,0});
+        fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=1}});
+        v2.setNoiseControl({NoiseControlMode::Ambient,11,true});
+        CHECK(FrameCodec::decode(fake.lastSentFrame()).payload ==
+            std::vector<uint8_t>{0x68,0x19,1,1,1,1,11,0,0});
+    }
+    SECTION("Refuse a short 0x19 reply instead of writing incomplete settings") {
+        reply({0x67,0x19,1,1,0,0,20});
+        CHECK_THROWS_AS(v2.setNoiseControl({NoiseControlMode::Off}), SonyException);
+    }
+    SECTION("Read ten equalizer bands and reject malformed arrays") {
+        reply({0x57,4,0x30,10,10,10,5,5,6,6,6,6,6,6});
+        CHECK(v2.getEqualizer().bands == std::vector<int>{10,10,5,5,6,6,6,6,6,6});
+        reply({0x57,4,0,2,6,6});
+        CHECK_THROWS_AS(v2.getEqualizer(), SonyException);
+    }
+    SECTION("Only removal and disabled appear in the capability reply") {
+        reply({0x27,5,0x11,0});
+        CHECK(v2.getAutoPowerOff() == 0);
+        reply({0x27,5,0x10,0});
+        CHECK(v2.getAutoPowerOff() == 5);
+        CHECK_THROWS_AS(v2.setAutoPowerOff(1), SonyException);
     }
 }
