@@ -121,6 +121,7 @@ std::string Logger::describePayload(std::span<const uint8_t> payload) {
                 return "BATTERY_RET L=" + std::to_string(payload[2]) + " R=" + std::to_string(payload[4]);
             }
             if (payload.size() >= 4 && payload[1] == 0x0a) {
+                if (payload.size() >= 5 && payload[2] == 0) return "BATTERY_RET Case raw=0 (unconfirmed)";
                 return "BATTERY_RET Case=" + std::to_string(payload[2]);
             }
             return "BATTERY_RET";
@@ -162,7 +163,12 @@ std::string Logger::describePayload(std::span<const uint8_t> payload) {
             return "NCASM_RET";
         }
         case 0x68: {
-            // NCASM_SET: payload[2] is setting type on v2 (0=NC, 1=Ambient)
+            if (payload.size() == 9 && payload[1] == 0x19) {
+                if (payload[3] == 0) return "NCASM_SET mode=Off";
+                if (payload[4] == 0) return "NCASM_SET mode=NoiseCancelling";
+                return "NCASM_SET mode=Ambient level=" + std::to_string(payload[6]);
+            }
+            // Legacy layout
             if (payload.size() >= 5) {
                 if (payload[2] == 0x01) {
                     return "NCASM_SET mode=Ambient level=" + std::to_string(payload[4]);

@@ -27,9 +27,9 @@ int apoIndexFromCode(uint8_t c0, uint8_t c1) {
 
 } // namespace
 
-ProtocolV2::ProtocolV2(SonyProtocolSession& session, bool tenBandEqualizer, NoiseControlLayout noiseControlLayout, bool detailedBattery)
+ProtocolV2::ProtocolV2(SonyProtocolSession& session, bool tenBandEqualizer, NoiseControlLayout noiseControlLayout, bool detailedBattery, bool wfXm6)
     : _session(session), _tenBandEqualizer(tenBandEqualizer),
-      _noiseControlLayout(noiseControlLayout), _detailedBattery(detailedBattery) {}
+      _noiseControlLayout(noiseControlLayout), _detailedBattery(detailedBattery || wfXm6), _wfXm6(wfXm6) {}
 
 void ProtocolV2::initDevice() {
     // V2 handshake init: 0x00 0x00 -> RET 0x01
@@ -71,9 +71,10 @@ BatteryState ProtocolV2::getBattery() {
             std::chrono::milliseconds(1000)
         );
         if (resp.payload.size() >= 6) {
-            state.left = static_cast<int>(resp.payload[2]);
-            state.right = static_cast<int>(resp.payload[4]);
-            state.main = std::min(*state.left, *state.right);
+            if (resp.payload[2] <= 100) state.left = resp.payload[2];
+            if (resp.payload[4] <= 100) state.right = resp.payload[4];
+            if (state.left && state.right) state.main = std::min(*state.left, *state.right);
+            else if (state.left || state.right) state.main = state.left ? state.left : state.right;
             state.charging = (resp.payload[3] == 1 || resp.payload[5] == 1);
         }
     } catch (const SonyException&) {}
@@ -86,8 +87,13 @@ BatteryState ProtocolV2::getBattery() {
             0x0a,
             std::chrono::milliseconds(1000)
         );
-        if (resp.payload.size() >= 4) {
+        // 23 0a <level> <status> <threshold>. 00 00 1e and 00 01 1e
+        // coincide with "--" in Sound Connect on this WF model. Byte 4
+        // is the low-battery threshold, never the remaining percentage.
+        if (resp.payload.size() >= 4 && resp.payload[2] <= 100 &&
+            !(_wfXm6 && resp.payload[2] == 0)) {
             state.caseBattery = static_cast<int>(resp.payload[2]);
+            state.caseCharging = _wfXm6 && resp.payload[3] == 1;
         }
     } catch (const SonyException&) {}
 
@@ -99,13 +105,16 @@ SonyFrame ProtocolV2::_queryNoiseControl() {
     auto resp = _session.sendAndAwaitResponse(
         SonyFrame{ .type = DataType::DataMdr, .payload = {0x66, inquired} },
         0x67, inquired, std::chrono::milliseconds(1000));
-    if (!detail::decodeNoiseControl(resp.payload))
+    if ((_wfXm6 && resp.payload.size() != 9) || !detail::decodeNoiseControl(resp.payload))
         throw SonyException(SonyErrorCode::InvalidResponse, "Malformed noise-control response");
     return resp;
 }
 
 NoiseControlState ProtocolV2::getNoiseControl() {
-    return *detail::decodeNoiseControl(_queryNoiseControl().payload);
+    const auto frame = _queryNoiseControl();
+    auto state = *detail::decodeNoiseControl(frame.payload);
+    if (_wfXm6) state.ambientLevel = frame.payload[6]; // remembered even in ANC
+    return state;
 }
 
 void ProtocolV2::setNoiseControl(const NoiseControlState& state) {
@@ -124,7 +133,21 @@ void ProtocolV2::setNoiseControl(const NoiseControlState& state) {
         level
     };
 
-    if (_noiseControlLayout == NoiseControlLayout::Wf1000Xm4) {
+    if (_wfXm6) {
+        // Preserve the remembered ambient level, voice and auto-ambient flags
+        // when switching modes. Short 0x17 writes don't control this model.
+        payload = _queryNoiseControl().payload;
+        if (payload.size() != 9)
+            throw SonyException(SonyErrorCode::InvalidResponse, "Unexpected WF-XM6 noise layout");
+        payload[0] = 0x68;
+        payload[2] = 1;
+        payload[3] = effect;
+        payload[4] = settingType;
+        if (settingType) {
+            payload[5] = voice;
+            payload[6] = std::clamp<uint8_t>(level, 1, 20);
+        }
+    } else if (_noiseControlLayout == NoiseControlLayout::Wf1000Xm4) {
         // Read before writing: byte 5 is the headset's wind setting. Preserve
         // it exactly, including non-default values; never invent one on failure.
         const auto current = _queryNoiseControl();
@@ -152,6 +175,9 @@ EqualizerState ProtocolV2::getEqualizer() {
     EqualizerState state;
     state.preset = static_cast<int>(resp.payload[2]);
     const size_t count = resp.payload[3];
+    if (_wfXm6 && (count != 10 || resp.payload.size() != 14 ||
+        std::any_of(resp.payload.begin() + 4, resp.payload.end(), [](uint8_t x) { return x > 12; })))
+        throw SonyException(SonyErrorCode::InvalidResponse, "Expected ten WF-XM6 EQ bands");
     if (resp.payload.size() < 4 + count)
         throw SonyException(SonyErrorCode::InvalidResponse, "Truncated equalizer response");
     if (_tenBandEqualizer) {
@@ -275,12 +301,19 @@ int ProtocolV2::getAutoPowerOff() {
         std::chrono::milliseconds(1000)
     );
     if (resp.payload.size() >= 4) {
+        if (_wfXm6) {
+            if (resp.payload[2] == 0x10) return 5;
+            if (resp.payload[2] == 0x11) return 0;
+            throw SonyException(SonyErrorCode::InvalidResponse, "Unexpected auto power-off mode");
+        }
         return apoIndexFromCode(resp.payload[2], resp.payload[3]);
     }
     throw SonyException(SonyErrorCode::InvalidResponse, "Incomplete AutoPowerOff response");
 }
 
 void ProtocolV2::setAutoPowerOff(int index) {
+    if (_wfXm6 && index != 0 && index != 5)
+        throw SonyException(SonyErrorCode::Unsupported, "WF-XM6 supports Off or When Removed");
     if (index < 0 || index >= 6) {
         return;
     }
