@@ -33,14 +33,17 @@ ProtocolV2::ProtocolV2(SonyProtocolSession& session, bool tenBandEqualizer, Nois
 
 void ProtocolV2::initDevice() {
     // V2 handshake init: 0x00 0x00 -> RET 0x01
-    try {
-        _session.sendAndAwaitResponse(
-            SonyFrame{ .type = DataType::DataMdr, .payload = {0x00, 0x00} },
-            0x01,
-            -1,
-            std::chrono::milliseconds(1000)
-        );
-    } catch (const SonyException&) {}
+    //
+    // A timeout is passed on to the caller. A device that ACKs this request
+    // but never answers it (seen on a WH-1000XM6 busy with another multipoint
+    // host) answers nothing else on this link either, so the connection has
+    // to be dropped and opened again rather than used.
+    _session.sendAndAwaitResponse(
+        SonyFrame{ .type = DataType::DataMdr, .payload = {0x00, 0x00} },
+        0x01,
+        -1,
+        std::chrono::milliseconds(1000)
+    );
 }
 
 BatteryState ProtocolV2::getBattery() {
