@@ -149,27 +149,24 @@ std::string Logger::describePayload(std::span<const uint8_t> payload) {
         }
         case 0x66:
             return "NCASM_GET";
-        case 0x67: {
+        case 0x67:
+        case 0x68:
+        case 0x69: {
+            // GET reply, SET and notification share one layout:
+            // <op> <type> <commit> <effect> <ambient> <voice> <level>; type
+            // 0x15 (WF-1000XM4) has a wind byte before voice. Other layouts
+            // (V1) get the bare name rather than a guess.
+            const char* name = payload[0] == 0x67 ? "NCASM_RET" : payload[0] == 0x68 ? "NCASM_SET" : "NCASM_NTFY";
             const bool windLayout = payload.size() >= 8 && payload[1] == 0x15;
             if (windLayout || (payload.size() >= 7 && (payload[1] == 0x17 || payload[1] == 0x19))) {
                 bool on = (payload[3] != 0);
                 bool ambient = (payload[4] != 0);
                 int level = static_cast<int>(payload[windLayout ? 7 : 6]);
-                if (!on) return "NCASM_RET mode=Off";
-                if (ambient) return "NCASM_RET mode=Ambient level=" + std::to_string(level);
-                return "NCASM_RET mode=NoiseCancelling";
+                if (!on) return std::string(name) + " mode=Off";
+                if (ambient) return std::string(name) + " mode=Ambient level=" + std::to_string(level);
+                return std::string(name) + " mode=NoiseCancelling";
             }
-            return "NCASM_RET";
-        }
-        case 0x68: {
-            // NCASM_SET: payload[2] is setting type on v2 (0=NC, 1=Ambient)
-            if (payload.size() >= 5) {
-                if (payload[2] == 0x01) {
-                    return "NCASM_SET mode=Ambient level=" + std::to_string(payload[4]);
-                }
-                return "NCASM_SET mode=NoiseCancelling";
-            }
-            return "NCASM_SET";
+            return name;
         }
         case 0xe6:
             return "DSEE_GET";
