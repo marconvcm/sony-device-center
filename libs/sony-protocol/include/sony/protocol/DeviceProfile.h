@@ -33,6 +33,15 @@ enum class SonyModel
 
 enum class NoiseControlLayout : uint8_t { Standard = 0x17, Wf1000Xm4 = 0x15, Wh1000Xm6 = 0x19 };
 
+// Auto power off values a model offers.
+enum class AutoPowerOffChoices : uint8_t {
+    // All six values of the ProtocolV2 table (off, timers, when removed).
+    Timer,
+    // Only "when removed" (index 5) and "never" (index 0), as on the
+    // WH-1000XM6 (Sound Connect, fw 3.1.5).
+    WearOrNever
+};
+
 struct DeviceCapabilities
 {
     bool battery = false;
@@ -58,6 +67,10 @@ struct DeviceCapabilities
     bool adaptiveVolume = false;
 
     bool autoPowerOff = false;
+    // Which auto power off values the device offers. Indices follow the
+    // ProtocolV2 code table: 0 = off/never (11 00), 1-4 = timers,
+    // 5 = when removed (10 00).
+    AutoPowerOffChoices autoPowerOffChoices = AutoPowerOffChoices::Timer;
 
     bool firmwareInfo = false;
     bool codecInfo = false;
@@ -66,6 +79,11 @@ struct DeviceCapabilities
 
     bool multipoint = false;
 };
+
+[[nodiscard]] inline bool autoPowerOffIndexSupported(const DeviceCapabilities& c, int index) noexcept {
+    if (!c.autoPowerOff || index < 0 || index > 5) return false;
+    return c.autoPowerOffChoices == AutoPowerOffChoices::Timer || index == 0 || index == 5;
+}
 
 struct DeviceProfile
 {

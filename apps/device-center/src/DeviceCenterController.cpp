@@ -158,6 +158,7 @@ bool DeviceCenterController::hasDsee() const { return _capabilities.value("dsee"
 bool DeviceCenterController::hasSpeakToChat() const { return _capabilities.value("speakToChat").toBool(); }
 
 bool DeviceCenterController::hasAdaptiveVolume() const { return _capabilities.value("adaptiveVolume").toBool(); }
+bool DeviceCenterController::autoPowerOffWearOrNever() const { return _capabilities.value("autoPowerOffChoices").toString() == "wearOrNever"; }
 
 QVariantList DeviceCenterController::pairedDevices() const { return _pairedDevices; }
 

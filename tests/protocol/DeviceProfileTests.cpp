@@ -76,6 +76,10 @@ TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known mode
         REQUIRE(profile->capabilities.speakToChat == true);
         REQUIRE(profile->capabilities.adaptiveVolume == true);
         REQUIRE(profile->capabilities.autoPowerOff == true);
+        // Other models keep the six timer choices.
+        REQUIRE(profile->capabilities.autoPowerOffChoices == AutoPowerOffChoices::Timer);
+        for (int index = 0; index < 6; ++index)
+            REQUIRE(autoPowerOffIndexSupported(profile->capabilities, index));
         REQUIRE(profile->capabilities.firmwareInfo == true);
         REQUIRE(profile->capabilities.codecInfo == true);
     }
@@ -91,6 +95,17 @@ TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known mode
         // see issue #10.
         REQUIRE(profile->capabilities.clearBass == false);
         REQUIRE(profile->capabilities.tenBandEqualizer == true);
+        // Sound Connect lists no adaptive volume for the XM6 (fw 3.1.5) and
+        // the headset ACKs f6 0a without answering it.
+        REQUIRE(profile->capabilities.adaptiveVolume == false);
+        // Sound Connect offers only "Off when headphones are removed" (10 00)
+        // and "Do not turn off" (11 00) on the XM6 (fw 3.1.5).
+        REQUIRE(profile->capabilities.autoPowerOff == true);
+        REQUIRE(profile->capabilities.autoPowerOffChoices == AutoPowerOffChoices::WearOrNever);
+        REQUIRE(autoPowerOffIndexSupported(profile->capabilities, 0));
+        REQUIRE(autoPowerOffIndexSupported(profile->capabilities, 5));
+        for (int index : {1, 2, 3, 4})
+            REQUIRE_FALSE(autoPowerOffIndexSupported(profile->capabilities, index));
     }
 
     SECTION("WF-1000XM5 (TWS Earbuds, V2)")

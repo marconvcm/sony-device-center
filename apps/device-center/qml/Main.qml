@@ -1738,15 +1738,27 @@ ApplicationWindow {
                                     id: powerCombo
                                     implicitWidth: 134
                                     implicitHeight: 38
-                                    model: ["Off", "5 Minutes", "15 Minutes", "30 Minutes", "1 Hour", "3 Hours"]
-                                    currentIndex: controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? controller.autoPowerOff : -1
+                                    // WH-1000XM6: only "when removed" (device index 5) and
+                                    // "never" (device index 0), as in Sound Connect.
+                                    readonly property bool wearOrNever: controller.autoPowerOffWearOrNever
+                                    function toCombo(deviceIndex) {
+                                        if (!wearOrNever) return deviceIndex
+                                        return deviceIndex === 5 ? 0 : (deviceIndex === 0 ? 1 : -1)
+                                    }
+                                    function fromCombo(comboIndex) {
+                                        if (!wearOrNever) return comboIndex
+                                        return comboIndex === 0 ? 5 : 0
+                                    }
+                                    model: wearOrNever ? ["When removed", "Never"]
+                                                       : ["Off", "5 Minutes", "15 Minutes", "30 Minutes", "1 Hour", "3 Hours"]
+                                    currentIndex: controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? toCombo(controller.autoPowerOff) : -1
                                     Connections {
                                         target: controller
                                         function onStateChanged() { powerCombo.currentIndex = Qt.binding(function() {
-                                            return controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? controller.autoPowerOff : -1
+                                            return controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? powerCombo.toCombo(controller.autoPowerOff) : -1
                                         }) }
                                     }
-                                    onActivated: controller.setAutoPowerOff(index)
+                                    onActivated: controller.setAutoPowerOff(fromCombo(index))
 
                                     background: Rectangle {
                                         radius: 11
