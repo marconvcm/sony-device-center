@@ -77,14 +77,24 @@ TEST_CASE("Developer diagnostic payload description", "[logger]") {
     std::vector<uint8_t> batNtf = {0x25, 0x00, 82, 0x01};
     CHECK(Logger::describePayload(batNtf) == "BATTERY_NTFY level=82");
 
-    // NCASM_SET mode=Ambient level=10
-    // Payload layout: 0x68, 0x00, 0x01 (Ambient), 0x00, 10
-    std::vector<uint8_t> ncasmAmbient = {0x68, 0x00, 0x01, 0x00, 10};
-    CHECK(Logger::describePayload(ncasmAmbient) == "NCASM_SET mode=Ambient level=10");
-
-    // NCASM_SET mode=NoiseCancelling
-    std::vector<uint8_t> ncasmNc = {0x68, 0x00, 0x00, 0x00, 0};
+    // NCASM_SET/RET/NTFY share one layout: <op> <type> <commit> <effect>
+    // <ambient> <voice> <level> (type 0x15 has a wind byte before voice).
+    // Frames from WH-1000XM5 / WH-1000XM6 captures.
+    std::vector<uint8_t> ncasmAmbient = {0x68, 0x17, 0x01, 0x01, 0x01, 0x00, 0x0c};
+    CHECK(Logger::describePayload(ncasmAmbient) == "NCASM_SET mode=Ambient level=12");
+    std::vector<uint8_t> ncasmNc = {0x68, 0x19, 0x01, 0x01, 0x00, 0x00, 0x14, 0x00, 0x00};
     CHECK(Logger::describePayload(ncasmNc) == "NCASM_SET mode=NoiseCancelling");
+    std::vector<uint8_t> ncasmOff = {0x68, 0x17, 0x01, 0x00, 0x00, 0x00, 0x0e};
+    CHECK(Logger::describePayload(ncasmOff) == "NCASM_SET mode=Off");
+    std::vector<uint8_t> ncasmWind = {0x68, 0x15, 0x01, 0x01, 0x01, 0x02, 0x00, 20};
+    CHECK(Logger::describePayload(ncasmWind) == "NCASM_SET mode=Ambient level=20");
+    std::vector<uint8_t> ncasmNtfy = {0x69, 0x19, 0x01, 0x01, 0x01, 0x00, 0x0f, 0x00, 0x00};
+    CHECK(Logger::describePayload(ncasmNtfy) == "NCASM_NTFY mode=Ambient level=15");
+    std::vector<uint8_t> ncasmRet = {0x67, 0x19, 0x01, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00};
+    CHECK(Logger::describePayload(ncasmRet) == "NCASM_RET mode=Off");
+    // Other layouts (e.g. V1 type 0x02) get the bare name, not a guess.
+    std::vector<uint8_t> ncasmV1 = {0x68, 0x02, 0x11, 0x01, 0x00, 0x01, 0x01, 7};
+    CHECK(Logger::describePayload(ncasmV1) == "NCASM_SET");
 
     // EQ_GET and EQ_RET
     std::vector<uint8_t> eqGet = {0x56, 0x00};
