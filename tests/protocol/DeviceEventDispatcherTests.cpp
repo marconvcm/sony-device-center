@@ -170,7 +170,15 @@ TEST_CASE("DeviceEventDispatcher parses type 0x19 noise control notifications (W
     CHECK(dispatcher.parseNotificationPayload(ncPayload, state));
     CHECK(ncEventCount == 2);
     CHECK(receivedNc.mode == NoiseControlMode::NoiseCancelling);
-    CHECK(receivedNc.ambientLevel == 0);
+    // The headset keeps reporting its ambient level in NC and Off; keep it so
+    // that switching back to Ambient restores it (#34).
+    CHECK(receivedNc.ambientLevel == 3);
+
+    // Off, from a WH-1000XM6 Sound Connect capture: level 0x14 still reported.
+    std::vector<uint8_t> offPayload = {0x69, 0x19, 0x01, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00};
+    CHECK(dispatcher.parseNotificationPayload(offPayload, state));
+    CHECK(receivedNc.mode == NoiseControlMode::Off);
+    CHECK(receivedNc.ambientLevel == 20);
 }
 
 TEST_CASE("DeviceEventDispatcher parses equalizer notifications", "[events]") {
@@ -308,7 +316,7 @@ TEST_CASE("DeviceEventDispatcher decodes WF-1000XM4 type 0x15 notifications", "[
     CHECK_FALSE(state.noiseControl.focusOnVoice);
     CHECK(dispatcher.parseNotificationPayload({0x69,0x15,1,1,0,2,0,1}, state));
     CHECK(state.noiseControl.mode == NoiseControlMode::NoiseCancelling);
-    CHECK(state.noiseControl.ambientLevel == 0);
+    CHECK(state.noiseControl.ambientLevel == 1); // level reported in NC is kept
     CHECK_FALSE(dispatcher.parseNotificationPayload({0x69,0x15,1,1,1,2,0}, state));
     CHECK_FALSE(dispatcher.parseNotificationPayload({0x69,0x15,1,1,1,2,0,21}, state));
     CHECK(state.noiseControl.mode == NoiseControlMode::NoiseCancelling);
