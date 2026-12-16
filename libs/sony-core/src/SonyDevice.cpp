@@ -260,7 +260,13 @@ void SonyDevice::setNoiseControl(const protocol::NoiseControlState& nc) {
 void SonyDevice::setAnc(bool enabled) {
     protocol::NoiseControlState nc;
     nc.mode = enabled ? protocol::NoiseControlMode::NoiseCancelling : protocol::NoiseControlMode::Off;
-    nc.ambientLevel = 0;
+    // Send the headset's own ambient level, as Sound Connect does. The headset
+    // ignores it outside Ambient, and the state keeps it for the next switch
+    // back to Ambient (#34).
+    {
+        std::lock_guard lock(_stateMutex);
+        nc.ambientLevel = _state.noiseControl.ambientLevel;
+    }
     nc.focusOnVoice = false;
     setNoiseControl(nc);
 }

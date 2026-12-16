@@ -15,7 +15,10 @@ inline std::optional<NoiseControlState> decodeNoiseControl(std::span<const uint8
     } else if (p[1] != 0x17 && p[1] != 0x19) return {};
     NoiseControlState result;
     result.mode = p[3] ? (p[4] ? NoiseControlMode::Ambient : NoiseControlMode::NoiseCancelling) : NoiseControlMode::Off;
-    result.ambientLevel = p[4] ? p[level] : 0;
+    // The headset reports its ambient level in every mode (WH-1000XM5/XM6
+    // captures: 0x0e / 0x14 in NC and Off). Keep it, so switching back to
+    // Ambient restores the user's level instead of a default (#34).
+    result.ambientLevel = p[level];
     result.focusOnVoice = p[voice] != 0;
     return result;
 }
