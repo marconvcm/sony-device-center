@@ -83,6 +83,9 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
                 .speakToChat = true,
                 .adaptiveVolume = true,
                 .autoPowerOff = true,
+                // Sound Connect: only "when removed" / "do not turn off";
+                // timer values are ignored by the headset (fw 2.5.1).
+                .autoPowerOffChoices = AutoPowerOffChoices::WearOrNever,
                 .firmwareInfo = true,
                 .codecInfo = true,
                 .wearSensor = true,
@@ -106,8 +109,11 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
                 .noiseControlLayout = NoiseControlLayout::Wh1000Xm6,
                 .dsee = true,
                 .speakToChat = true,
-                .adaptiveVolume = true,
+                // No adaptive volume in Sound Connect; f6 0a is ACKed but
+                // never answered (fw 3.1.5).
+                .adaptiveVolume = false,
                 .autoPowerOff = true,
+                .autoPowerOffChoices = AutoPowerOffChoices::WearOrNever,
                 .firmwareInfo = true,
                 .codecInfo = true,
                 .wearSensor = true,

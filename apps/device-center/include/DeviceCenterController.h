@@ -52,6 +52,7 @@ class DeviceCenterController : public QObject {
     Q_PROPERTY(bool hasDsee READ hasDsee NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool hasSpeakToChat READ hasSpeakToChat NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool hasAdaptiveVolume READ hasAdaptiveVolume NOTIFY capabilitiesChanged)
+    Q_PROPERTY(bool autoPowerOffWearOrNever READ autoPowerOffWearOrNever NOTIFY capabilitiesChanged)
 
     Q_PROPERTY(QVariantList pairedDevices READ pairedDevices NOTIFY pairedDevicesChanged)
 
@@ -99,6 +100,7 @@ public:
     [[nodiscard]] bool hasDsee() const;
     [[nodiscard]] bool hasSpeakToChat() const;
     [[nodiscard]] bool hasAdaptiveVolume() const;
+    [[nodiscard]] bool autoPowerOffWearOrNever() const;
 
     [[nodiscard]] QVariantList pairedDevices() const;
 
