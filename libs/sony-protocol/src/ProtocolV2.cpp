@@ -130,6 +130,11 @@ void ProtocolV2::setNoiseControl(const NoiseControlState& state) {
         const auto current = _queryNoiseControl();
         payload[1] = 0x15;
         payload.insert(payload.begin() + 5, current.payload[5]);
+    } else if (_noiseControlLayout == NoiseControlLayout::Wh1000Xm6) {
+        // Sound Connect capture: same fields under type 0x19, plus two
+        // trailing bytes (meaning unknown, always 00 00).
+        payload[1] = 0x19;
+        payload.insert(payload.end(), {0x00, 0x00});
     }
     _session.send(SonyFrame{ .type = DataType::DataMdr, .payload = std::move(payload) });
 }
