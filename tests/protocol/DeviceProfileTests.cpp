@@ -76,10 +76,10 @@ TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known mode
         REQUIRE(profile->capabilities.speakToChat == true);
         REQUIRE(profile->capabilities.adaptiveVolume == true);
         REQUIRE(profile->capabilities.autoPowerOff == true);
-        // Other models keep the six timer choices.
-        REQUIRE(profile->capabilities.autoPowerOffChoices == AutoPowerOffChoices::Timer);
-        for (int index = 0; index < 6; ++index)
-            REQUIRE(autoPowerOffIndexSupported(profile->capabilities, index));
+        // Sound Connect offers the same two values as on the XM6, and the
+        // XM5 (fw 2.5.1) ignores a timer value (28 05 01 01 -> 29 05 10 00).
+        REQUIRE(profile->capabilities.autoPowerOffChoices == AutoPowerOffChoices::WearOrNever);
+        REQUIRE_FALSE(autoPowerOffIndexSupported(profile->capabilities, 2));
         REQUIRE(profile->capabilities.firmwareInfo == true);
         REQUIRE(profile->capabilities.codecInfo == true);
     }
@@ -118,6 +118,10 @@ TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known mode
         REQUIRE(profile->capabilities.dualBattery == true); // Dual battery for TWS
         REQUIRE(profile->capabilities.wearSensor == true);
         REQUIRE(profile->capabilities.adaptiveVolume == true);
+        // Models not checked on hardware keep the six timer choices.
+        REQUIRE(profile->capabilities.autoPowerOffChoices == AutoPowerOffChoices::Timer);
+        for (int index = 0; index < 6; ++index)
+            REQUIRE(autoPowerOffIndexSupported(profile->capabilities, index) == profile->capabilities.autoPowerOff);
     }
 }
 

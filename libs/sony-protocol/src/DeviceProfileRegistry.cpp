@@ -83,6 +83,9 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
                 .speakToChat = true,
                 .adaptiveVolume = true,
                 .autoPowerOff = true,
+                // Sound Connect: only "when removed" / "do not turn off";
+                // timer values are ignored by the headset (fw 2.5.1).
+                .autoPowerOffChoices = AutoPowerOffChoices::WearOrNever,
                 .firmwareInfo = true,
                 .codecInfo = true,
                 .wearSensor = true,

@@ -177,8 +177,8 @@ TEST_CASE("SonyDevice control methods and state updates", "[core][device]") {
         dev.setDsee(true);
         CHECK(dev.snapshot()->dsee == true);
 
-        dev.setAutoPowerOff(3);
-        CHECK(dev.snapshot()->autoPowerOff == 3);
+        dev.setAutoPowerOff(5); // WH-1000XM5 offers when removed (5) and never (0)
+        CHECK(dev.snapshot()->autoPowerOff == 5);
 
         dev.setSpeakToChat(true);
         CHECK(dev.snapshot()->speakToChat == true);

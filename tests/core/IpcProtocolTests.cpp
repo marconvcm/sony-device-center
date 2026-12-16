@@ -257,10 +257,10 @@ TEST_CASE("IpcProtocol execution through DeviceService", "[core][ipc]") {
         CHECK(dseeResp.success);
         CHECK(service.snapshot()->dsee == true);
 
-        // Auto Power Off
-        auto apoResp = IpcProtocol::execute(IpcProtocol::parseCommand("apo 3"), service);
+        // Auto Power Off (WH-1000XM5: when removed = 5, never = 0)
+        auto apoResp = IpcProtocol::execute(IpcProtocol::parseCommand("apo 5"), service);
         CHECK(apoResp.success);
-        CHECK(service.snapshot()->autoPowerOff == 3);
+        CHECK(service.snapshot()->autoPowerOff == 5);
 
         service.disconnect();
         CHECK_FALSE(service.isConnected());
