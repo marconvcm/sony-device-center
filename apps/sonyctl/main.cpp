@@ -7,10 +7,12 @@
 #include "sony/transport/Logger.h"
 
 
+#include <chrono>
 #include <iostream>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace sony;
@@ -127,10 +129,22 @@ int main(int argc, char* argv[]) {
     if (cmd.type != IpcCommandType::Devices) {
         auto devs = service.discoverDevices();
         if (!devs.empty()) {
-            try {
-                service.connect(DeviceAddress(devs.front().address), devs.front().name);
-            } catch (const std::exception& ex) {
-                std::cerr << "Notice: initial connection to " << devs.front().name << " deferred: " << ex.what() << "\n";
+            // Retry once: a device busy with another multipoint host can leave
+            // the init handshake of the first link unanswered, and a fresh
+            // link a moment later is answered (#11). sonyd retries on its own;
+            // a one-shot direct session has to do it here.
+            for (int attempt = 1; attempt <= 2; ++attempt) {
+                try {
+                    service.connect(DeviceAddress(devs.front().address), devs.front().name);
+                    break;
+                } catch (const std::exception& ex) {
+                    if (attempt == 2) {
+                        std::cerr << "Notice: initial connection to " << devs.front().name << " deferred: " << ex.what() << "\n";
+                        break;
+                    }
+                    std::cerr << "Notice: connection to " << devs.front().name << " failed (" << ex.what() << "); retrying in 1s\n";
+                    std::this_thread::sleep_for(std::chrono::seconds(1));
+                }
             }
         }
     }

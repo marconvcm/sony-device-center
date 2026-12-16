@@ -8,9 +8,15 @@ class ReplyTransport : public sony::transport::FakeTransport {
 public:
     std::vector<std::string> attempts;
     std::string failAddress;
+    // Number of upcoming connections on which the device ACKs every request but
+    // never sends a data reply. Seen on a WH-1000XM6 that was busy with another
+    // multipoint host: the link is up but the device stays silent.
+    std::atomic<int> silentConnections{0};
     void connect(const sony::transport::DeviceAddress& address) override {
         attempts.push_back(address.str());
         if (address.str() == failAddress) throw sony::SonyException(sony::SonyErrorCode::TransportFailure, "Device is off");
+        silent = silentConnections > 0;
+        if (silent) --silentConnections;
         seq = 0; clearIncoming(); FakeTransport::connect(address);
     }
     size_t send(std::span<const std::byte> data) override {
@@ -22,7 +28,7 @@ public:
         if (frame.type != DataType::DataMdr) return count;
         queueIncoming(FrameCodec::encode({DataType::Ack, static_cast<uint8_t>(1 - (frame.sequence & 1)), {}}));
         const auto& p = frame.payload;
-        if (p.empty()) return count;
+        if (p.empty() || silent) return count;
         std::vector<uint8_t> reply;
         if (p[0] == 0) reply = {1,0};
         if (p[0] == 0x22) {
@@ -42,4 +48,5 @@ public:
     }
 private:
     std::atomic<unsigned> seq{0};
+    std::atomic<bool> silent{false};
 };
