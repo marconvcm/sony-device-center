@@ -155,6 +155,14 @@ bool DeviceCenterController::tenBandEqualizer() const { return _capabilities.val
 
 bool DeviceCenterController::hasDsee() const { return _capabilities.value("dsee").toBool(); }
 
+QString DeviceCenterController::dseeName() const { return _capabilities.value("dseeName").toString("DSEE"); }
+
+QStringList DeviceCenterController::autoPowerOffOptions() const {
+    QStringList options{"Off", "5 Minutes", "30 Minutes", "1 Hour", "3 Hours"};
+    if (_capabilities.value("wearSensor").toBool()) options.append("When taken off");
+    return options;
+}
+
 bool DeviceCenterController::hasSpeakToChat() const { return _capabilities.value("speakToChat").toBool(); }
 
 bool DeviceCenterController::hasAdaptiveVolume() const { return _capabilities.value("adaptiveVolume").toBool(); }
