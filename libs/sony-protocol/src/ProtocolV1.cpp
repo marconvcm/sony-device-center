@@ -37,6 +37,11 @@ constexpr uint8_t kDualSingleOff = 0x00;   // ambient sound passthrough
 constexpr uint8_t kDualSingleDual = 0x02;  // noise cancelling
 
 constexpr auto kTimeout = std::chrono::milliseconds(1000);
+// Off, 5 min, 30 min, 1 h, 3 h, and wearing-sensor shutdown (not on XM3).
+constexpr uint8_t kAutoPowerOffCodes[][2] = {
+    {0x11, 0x00}, {0x00, 0x00}, {0x01, 0x01},
+    {0x02, 0x02}, {0x03, 0x03}, {0x10, 0x00}
+};
 
 } // namespace
 
@@ -216,11 +221,17 @@ void ProtocolV1::setEqualizerCustom(int clearBass, const std::vector<int>& bands
 }
 
 bool ProtocolV1::getDsee() {
-    throw SonyException(SonyErrorCode::Unsupported, "DSEE is not supported on Protocol V1");
+    const auto response = _session.sendAndAwaitResponse(
+        SonyFrame{ .type = DataType::DataMdr, .payload = {0xe6, 0x02} },
+        0xe7, 0x02, kTimeout);
+    if (response.payload.size() != 4 || response.payload[2] != 0 || response.payload[3] > 1)
+        throw SonyException(SonyErrorCode::InvalidResponse, "Invalid DSEE HX response");
+    return response.payload[3] == 1;
 }
 
-void ProtocolV1::setDsee(bool /*enabled*/) {
-    throw SonyException(SonyErrorCode::Unsupported, "DSEE is not supported on Protocol V1");
+void ProtocolV1::setDsee(bool enabled) {
+    _session.send(SonyFrame{ .type = DataType::DataMdr,
+        .payload = {0xe8, 0x02, 0x00, static_cast<uint8_t>(enabled)} });
 }
 
 std::string ProtocolV1::getFirmwareVersion() {
@@ -246,11 +257,22 @@ std::string ProtocolV1::getCodec() {
 }
 
 int ProtocolV1::getAutoPowerOff() {
-    throw SonyException(SonyErrorCode::Unsupported, "Auto Power Off is not supported on Protocol V1");
+    const auto response = _session.sendAndAwaitResponse(
+        SonyFrame{ .type = DataType::DataMdr, .payload = {0xf6, 0x04} },
+        0xf7, 0x04, kTimeout);
+    if (response.payload.size() != 5 || response.payload[2] != 1)
+        throw SonyException(SonyErrorCode::InvalidResponse, "Invalid auto-power-off response");
+    for (int index = 0; index < 6; ++index)
+        if (response.payload[3] == kAutoPowerOffCodes[index][0] && response.payload[4] == kAutoPowerOffCodes[index][1])
+            return index;
+    throw SonyException(SonyErrorCode::InvalidResponse, "Unknown auto-power-off setting");
 }
 
-void ProtocolV1::setAutoPowerOff(int /*index*/) {
-    throw SonyException(SonyErrorCode::Unsupported, "Auto Power Off is not supported on Protocol V1");
+void ProtocolV1::setAutoPowerOff(int index) {
+    if (index < 0 || index >= 6)
+        throw SonyException(SonyErrorCode::InvalidFrame, "Invalid auto-power-off selection");
+    _session.send(SonyFrame{ .type = DataType::DataMdr,
+        .payload = {0xf8, 0x04, 0x01, kAutoPowerOffCodes[index][0], kAutoPowerOffCodes[index][1]} });
 }
 
 bool ProtocolV1::getSpeakToChat() {

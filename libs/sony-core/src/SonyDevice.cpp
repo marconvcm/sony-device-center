@@ -313,6 +313,8 @@ void SonyDevice::setDsee(bool enabled) {
 
 void SonyDevice::setAutoPowerOff(int index) {
     if (!_protocol) return;
+    if (_profile.model == protocol::SonyModel::WH1000XM3 && index == 5)
+        throw SonyException(SonyErrorCode::Unsupported, "WH-1000XM3 has no wearing sensor; select an idle timer instead.");
     _protocol->setAutoPowerOff(index);
     {
         std::lock_guard lock(_stateMutex);
