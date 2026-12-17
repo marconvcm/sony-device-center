@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include "sony/core/SonyDevice.h"
 #include "sony/protocol/FrameCodec.h"
 #include "sony/transport/FakeTransport.h"
@@ -19,6 +20,7 @@ namespace {
 
 class AutoAckFakeTransport : public FakeTransport {
 public:
+    uint8_t codec{0x01};
     size_t send(std::span<const std::byte> data) override {
         size_t res = FakeTransport::send(data);
         if (!data.empty()) {
@@ -45,23 +47,31 @@ public:
                                 .sequence = _nextRespSeq(),
                                 .payload = {0x01, 0x00}
                             }));
-                        } else if (op == 0x22) { // Battery query
+                        } else if (op == 0x22 || op == 0x10) { // V2 / V1 battery query
                             queueIncoming(FrameCodec::encode(SonyFrame{
                                 .type = DataType::DataMdr,
                                 .sequence = _nextRespSeq(),
-                                .payload = {0x23, 0x00, 85, 0x00}
+                                .payload = {static_cast<uint8_t>(op + 1), 0x00, 85, 0x00}
                             }));
                         } else if (op == 0x66) { // NC query
                             queueIncoming(FrameCodec::encode(SonyFrame{
                                 .type = DataType::DataMdr,
                                 .sequence = _nextRespSeq(),
-                                .payload = {0x67, 0x17, 0x01, 0x01, 0x00, 0x00, 0x00}
+                                .payload = frame.payload[1] == 0x02
+                                    ? std::vector<uint8_t>{0x67, 0x02, 1, 2, 0, 1, 0, 10}
+                                    : std::vector<uint8_t>{0x67, 0x17, 1, 1, 0, 0, 0}
                             }));
                         } else if (op == 0x56) { // EQ query
                             queueIncoming(FrameCodec::encode(SonyFrame{
                                 .type = DataType::DataMdr,
                                 .sequence = _nextRespSeq(),
-                                .payload = {0x57, 0x00, 0x00, 0x06, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a}
+                                .payload = {0x57, frame.payload[1], 0x00, 0x06, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a}
+                            }));
+                        } else if (op == 0x18) {
+                            queueIncoming(FrameCodec::encode(SonyFrame{
+                                .type = DataType::DataMdr,
+                                .sequence = _nextRespSeq(),
+                                .payload = {0x19, 0x00, codec}
                             }));
                         } else if (op == 0xe6) { // DSEE query
                             queueIncoming(FrameCodec::encode(SonyFrame{
@@ -85,6 +95,36 @@ private:
 };
 
 } // namespace
+
+TEST_CASE("WH-1000XM3 EQ writes require SBC and leave state unchanged on rejection", "[core][device][regression]") {
+    auto transport = std::make_shared<AutoAckFakeTransport>();
+    SonyDevice dev(transport);
+    dev.connect("11:22:33:44:55:66", "WH-1000XM3");
+    const auto before = dev.state().equalizer;
+
+    SECTION("LDAC rejects both preset and custom writes before sending EQ") {
+        transport->codec = 0x10;
+        const auto start = transport->sentFrames().size();
+        const std::string error = "WH-1000XM3 equalizer requires SBC. Select the SBC Bluetooth audio profile and retry.";
+        REQUIRE_THROWS_WITH(dev.setEqualizerPreset(0xa0), error);
+        REQUIRE_THROWS_WITH(dev.setEqualizerCustom(-1, {-1, 0, 0, 0, 0}), error);
+        CHECK(dev.state().equalizer.preset == before.preset);
+        CHECK(dev.state().equalizer.clearBass == before.clearBass);
+        CHECK(dev.state().equalizer.bands == before.bands);
+        const auto frames = transport->sentFrames();
+        for (size_t i = start; i < frames.size(); ++i) {
+            const auto frame = FrameCodec::decode(frames[i]);
+            if (frame.type == DataType::DataMdr && !frame.payload.empty()) CHECK(frame.payload[0] != 0x58);
+        }
+    }
+    SECTION("SBC accepts preset and custom writes") {
+        REQUIRE_NOTHROW(dev.setEqualizerPreset(0xa0));
+        REQUIRE_NOTHROW(dev.setEqualizerCustom(-1, {-1, 0, 0, 0, 0}));
+        CHECK(dev.state().equalizer.preset == 0xa0);
+        CHECK(dev.state().equalizer.clearBass == -1);
+        CHECK(dev.state().equalizer.bands == std::vector<int>{-1, 0, 0, 0, 0});
+    }
+}
 
 TEST_CASE("SonyDevice lifecycle and profile identification", "[core][device]") {
     auto transport = std::make_shared<AutoAckFakeTransport>();
