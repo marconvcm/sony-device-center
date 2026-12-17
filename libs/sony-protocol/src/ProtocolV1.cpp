@@ -1,5 +1,6 @@
 #include "sony/protocol/ProtocolV1.h"
 #include "ProtocolHelpers.h"
+#include "sony/transport/Logger.h"
 
 #include <algorithm>
 #include <chrono>
@@ -44,8 +45,16 @@ ProtocolV1::ProtocolV1(SonyProtocolSession& session)
     : _session(session) {}
 
 void ProtocolV1::initDevice() {
-    // V1 does not require an init handshake like V2; best-effort poll of
-    // ambient state. The first reply after connecting is the slow one on a
+    // XM3 acknowledges GETs without answering until protocol discovery completes.
+    try {
+        _session.sendAndAwaitResponse(
+            SonyFrame{ .type = DataType::DataMdr, .payload = {0x00, 0x00} },
+            0x01, -1, std::chrono::milliseconds(1500)
+        );
+    } catch (const SonyException& ex) {
+        Logger::debug(LogCategory::Device, "V1 protocol discovery: " + std::string(ex.what()));
+    }
+    // Best-effort poll of ambient state. The first reply is slow on a
     // WH-1000XM4 (well past 500 ms), and giving up early leaves its late ACK
     // and data frame to collide with the next request, so wait as long as
     // any other query does.
