@@ -17,7 +17,7 @@ std::string toUpper(std::string_view input) {
 
 const std::vector<DeviceProfile>& getStaticProfiles() {
     static const std::vector<DeviceProfile> profiles = {
-        // WH-1000XM3 (V1 protocol, ANC/Ambient, Single battery)
+        // WH-1000XM3: codec readback verified on hardware (18 00 -> 19 00 10, LDAC).
         DeviceProfile{
             .model = SonyModel::WH1000XM3,
             .protocol = SonyProtocolVersion::V1,
@@ -35,7 +35,7 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
                 .adaptiveVolume = false,
                 .autoPowerOff = false,
                 .firmwareInfo = false,
-                .codecInfo = false,
+                .codecInfo = true,
                 .wearSensor = false,
                 .multipoint = false
             }

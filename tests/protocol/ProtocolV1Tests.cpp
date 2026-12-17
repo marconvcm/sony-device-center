@@ -221,6 +221,13 @@ TEST_CASE("ProtocolV1: reads firmware version and codec", "[protocol][v1]")
         REQUIRE(v1.getCodec() == "AAC");
         REQUIRE(firstRequestPayload(fake) == std::vector<uint8_t>{0x18, 0x00});
     }
+
+    SECTION("WH-1000XM3 LDAC reply captured on hardware")
+    {
+        queueReply(fake, {0x19, 0x00, 0x10});
+        REQUIRE(v1.getCodec() == "LDAC");
+        REQUIRE(firstRequestPayload(fake) == std::vector<uint8_t>{0x18, 0x00});
+    }
 }
 
 TEST_CASE("ProtocolV1: sends VPT and sound position commands", "[protocol][v1]")
