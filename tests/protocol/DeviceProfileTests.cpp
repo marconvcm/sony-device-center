@@ -38,6 +38,15 @@ TEST_CASE("DeviceProfileRegistry: identifies model from advertised device names"
 
 TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known models", "[protocol][profile]")
 {
+    SECTION("WH-1000XM3 advertises verified V1 codec readback")
+    {
+        auto profile = DeviceProfileRegistry::getProfileForDevice("WH-1000XM3");
+        REQUIRE(profile.model == SonyModel::WH1000XM3);
+        REQUIRE(profile.protocol == SonyProtocolVersion::V1);
+        REQUIRE(profile.capabilities.codecInfo);
+        REQUIRE_FALSE(profile.capabilities.firmwareInfo);
+    }
+
     SECTION("WH-1000XM4 (V1)")
     {
         auto profile = DeviceProfileRegistry::getProfile(SonyModel::WH1000XM4);
