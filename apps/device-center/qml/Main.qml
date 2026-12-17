@@ -1376,9 +1376,17 @@ ApplicationWindow {
                         spacing: 8
 
                         Repeater {
+                            // WH-1000XM6: the presets and names Sound Connect shows, in its order.
                             model: controller.tenBandEqualizer ? [
                                 { id: 0x00, name: "Off" },
-                                { id: 0xa0, name: "Custom" }
+                                { id: 0x30, name: "Heavy" },
+                                { id: 0x31, name: "Clear" },
+                                { id: 0x32, name: "Hard" },
+                                { id: 0x33, name: "Soft" },
+                                { id: 0x20, name: "Game" },
+                                { id: 0xa0, name: "Manual" },
+                                { id: 0xa1, name: "Custom 1" },
+                                { id: 0xa2, name: "Custom 2" }
                             ] : [
                                 { id: 0x00, name: "Off" },
                                 { id: 0x16, name: "Bass Boost" },

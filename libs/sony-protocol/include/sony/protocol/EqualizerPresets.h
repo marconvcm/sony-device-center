@@ -26,7 +26,16 @@ enum class EqualizerPreset : uint8_t {
     TrebleBoost = 0x15,
     BassBoost   = 0x16,
     Speech      = 0x17,
+    // WH-1000XM6 (fw 3.1.5): the IDs its 51 04 capability reply lists, with
+    // the names Sound Connect shows for them (btsnoop capture).
+    Game        = 0x20,
+    Heavy       = 0x30,
+    Clear       = 0x31,
+    Hard        = 0x32,
+    Soft        = 0x33,
     Manual      = 0xa0,
+    Custom1     = 0xa1,
+    Custom2     = 0xa2,
 };
 
 struct EqualizerPresetInfo {
