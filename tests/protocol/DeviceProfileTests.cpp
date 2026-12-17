@@ -38,6 +38,14 @@ TEST_CASE("DeviceProfileRegistry: identifies model from advertised device names"
 
 TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known models", "[protocol][profile]")
 {
+    SECTION("WH-1000XM3 advertises verified five-band EQ and Clear Bass")
+    {
+        const auto profile = DeviceProfileRegistry::getProfileForDevice("WH-1000XM3");
+        REQUIRE(profile.capabilities.equalizer);
+        REQUIRE(profile.capabilities.clearBass);
+        REQUIRE_FALSE(profile.capabilities.tenBandEqualizer);
+    }
+
     SECTION("WH-1000XM4 (V1)")
     {
         auto profile = DeviceProfileRegistry::getProfile(SonyModel::WH1000XM4);

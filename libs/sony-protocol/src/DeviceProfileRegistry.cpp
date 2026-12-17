@@ -27,8 +27,9 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
                 .noiseCancelling = true,
                 .ambientSound = true,
                 .focusOnVoice = true,
-                .equalizer = false,
-                .clearBass = false,
+                // EQ and Clear Bass writes verified on hardware with SBC.
+                .equalizer = true,
+                .clearBass = true,
                 .tenBandEqualizer = false,
                 .dsee = false,
                 .speakToChat = false,
