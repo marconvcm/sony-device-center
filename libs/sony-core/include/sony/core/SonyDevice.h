@@ -47,6 +47,8 @@ public:
     void refreshNoiseControl();
     void refreshEqualizer();
     void refreshDsee();
+    void refreshCodec();
+    void refreshFirmware();
     void refreshSettingsStep();
 
     // Control operations
