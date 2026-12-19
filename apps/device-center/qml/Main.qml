@@ -987,7 +987,7 @@ ApplicationWindow {
                                         id: auraRing
                                         required property int index
                                         readonly property bool inward: controller.noiseControlMode === "cancelling"
-                                        readonly property bool live: controller.noiseControlMode !== "off"
+                                        readonly property bool live: controller.connected && controller.noiseControlMode !== "off"
 
                                         anchors.centerIn: parent
                                         z: -1
@@ -1046,13 +1046,52 @@ ApplicationWindow {
 
                                     HoverHandler { id: heroHover }
                                 }
+
+                                // Spins until a headset is connected.
+                                Shape {
+                                    id: searchSpinner
+                                    anchors.centerIn: parent
+                                    width: 300; height: 300
+                                    opacity: controller.searching ? 1 : 0
+                                    visible: opacity > 0
+                                    Behavior on opacity { NumberAnimation { duration: window.tSlow } }
+
+                                    ShapePath {
+                                        strokeColor: window.line
+                                        strokeWidth: 3
+                                        fillColor: "transparent"
+                                        PathAngleArc {
+                                            centerX: 150; centerY: 150
+                                            radiusX: 148; radiusY: 148
+                                            startAngle: 0; sweepAngle: 360
+                                        }
+                                    }
+                                    ShapePath {
+                                        strokeColor: window.accentSoft
+                                        strokeWidth: 3
+                                        fillColor: "transparent"
+                                        capStyle: ShapePath.RoundCap
+                                        PathAngleArc {
+                                            centerX: 150; centerY: 150
+                                            radiusX: 148; radiusY: 148
+                                            startAngle: -90; sweepAngle: 80
+                                        }
+                                    }
+                                    RotationAnimation on rotation {
+                                        running: searchSpinner.visible
+                                        loops: Animation.Infinite
+                                        from: 0; to: 360
+                                        duration: 1200
+                                    }
+                                }
                             }
 
                             Text {
                                 textFormat: Text.PlainText
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.topMargin: 10
-                                text: controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "Noise Cancelling"
+                                text: controller.searching ? "Looking for your headphones…" : !controller.connected ? "Not connected"
+                                    : controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "Noise Cancelling"
                                     : controller.noiseControlMode === "ambient" ? "Ambient Sound"
                                     : "Processing Off"
                                 color: window.txt
@@ -1065,7 +1104,8 @@ ApplicationWindow {
                                 textFormat: Text.PlainText
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.topMargin: 2
-                                text: controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "The outside world is sealed out"
+                                text: controller.searching ? "Make sure they are turned on and paired" : !controller.connected ? "Choose your headphones in Device Switcher"
+                                    : controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "The outside world is sealed out"
                                     : controller.noiseControlMode === "ambient" ? "Level " + controller.ambientLevel + " · hearing your surroundings"
                                     : "Straight signal, no processing"
                                 color: window.txtFaint
