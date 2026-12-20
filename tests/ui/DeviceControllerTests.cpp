@@ -135,6 +135,29 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 2000);
         QVERIFY(!controller.searching());
     }
+    void heroImageFollowsColorCode_data() {
+        QTest::addColumn<QString>("model");
+        QTest::addColumn<int>("code"); // -1: the headset doesn't answer
+        QTest::addColumn<QString>("image");
+        QTest::newRow("black XM6") << "WH-1000XM6" << 1 << "wh-1000xm6-black.png";
+        QTest::newRow("other XM6 color") << "WH-1000XM6" << 2 << "wh-1000xm6.png";
+        QTest::newRow("XM6 without an answer") << "WH-1000XM6" << -1 << "wh-1000xm6.png";
+        QTest::newRow("XM5") << "WH-1000XM5" << 1 << "wh-1000xm5.png";
+        QTest::newRow("earbuds") << "WF-1000XM6" << 1 << "wf-1000xm6.png";
+    }
+    void heroImageFollowsColorCode() {
+        QFETCH(QString, model); QFETCH(int, code); QFETCH(QString, image);
+        auto transport = std::make_shared<ReplyTransport>();
+        if (code >= 0) transport->colorReply = {0x05, 0x03, 0x30, static_cast<uint8_t>(code)};
+        auto service = std::make_shared<core::DeviceService>(transport);
+        service->connect(transport::DeviceAddress("11:22:33:44:55:66"), model.toStdString());
+        DeviceCenterController controller(nullptr, service);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 2000);
+        QCOMPARE(controller.heroImagePath(), "resources/devices/" + image);
+        controller.disconnectDevice();
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 2000);
+        QCOMPARE(controller.heroImagePath(), "resources/devices/" + image);
+    }
     void failedActionPreservesConfirmedValue() {
         auto transport = std::make_shared<ReplyTransport>();
         auto service = std::make_shared<core::DeviceService>(transport);

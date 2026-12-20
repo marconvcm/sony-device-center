@@ -97,6 +97,7 @@ void DeviceCenterController::_applySnapshot(const QByteArray& data) {
     _dsee = s.value("dsee").toBool(); _speakToChat = s.value("speakToChat").toBool();
     _adaptiveVolume = s.value("adaptiveVolume").toBool(); _autoPowerOff = s.value("autoPowerOff").toInt();
     _codec = _connected && valid("codec") ? s.value("codec").toString("Unknown") : "Unknown";
+    _colorCode = s.value("colorCode").toInt(-1);
     emit stateChanged(); emit capabilitiesChanged();
 }
 
@@ -133,7 +134,8 @@ QString DeviceCenterController::heroImagePath() const {
     } else if (lower.contains("wf") && lower.contains("xm3")) {
         return "resources/devices/wf-1000xm3.png";
     } else if (lower.contains("xm6")) {
-        return "resources/devices/wh-1000xm6.png";
+        // 1 is black. Other codes are not known yet and keep the silver image.
+        return _colorCode == 1 ? "resources/devices/wh-1000xm6-black.png" : "resources/devices/wh-1000xm6.png";
     } else if (lower.contains("xm5")) {
         return "resources/devices/wh-1000xm5.png";
     } else if (lower.contains("xm4")) {

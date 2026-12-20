@@ -155,6 +155,7 @@ private:
 
     // Cached UI state
     QString _deviceName{""};
+    int _colorCode{-1};
     QString _deviceAddress{""};
     bool _connected{false};
     int _batteryLevel{-1};
