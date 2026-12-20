@@ -3,6 +3,18 @@
 
 using namespace sony::protocol;
 
+TEST_CASE("DeviceProfileRegistry: WH-1000XM3 exposes verified V1 readings", "[protocol][profile]")
+{
+    const auto profile = DeviceProfileRegistry::getProfileForDevice("WH-1000XM3");
+    REQUIRE(profile.protocol == SonyProtocolVersion::V1);
+    CHECK(profile.capabilities.battery);
+    CHECK(profile.capabilities.noiseCancelling);
+    CHECK(profile.capabilities.equalizer);
+    CHECK(profile.capabilities.clearBass);
+    CHECK(profile.capabilities.codecInfo);
+    CHECK(profile.capabilities.firmwareInfo);
+}
+
 TEST_CASE("DeviceProfileRegistry: identifies model from advertised device names", "[protocol][profile]")
 {
     REQUIRE(DeviceProfileRegistry::identifyModel("WH-1000XM3") == SonyModel::WH1000XM3);

@@ -33,6 +33,33 @@ void queueReply(FakeTransport& fake, std::vector<uint8_t> payload) {
 
 } // namespace
 
+TEST_CASE("ProtocolV1: only the XM3 starts with a protocol version request", "[protocol][v1]")
+{
+    ReplyingFakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+
+    SECTION("WH-1000XM3 firmware 4.5.2") {
+        ProtocolV1 v1(session, SonyModel::WH1000XM3);
+        fake.queueReply({
+            SonyFrame{ .type = DataType::Ack, .sequence = 1 },
+            SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0x01, 0x00, 0x40, 0x10} }
+        });
+        v1.initDevice();
+        REQUIRE(firstRequestPayload(fake) == std::vector<uint8_t>{0x00, 0x00});
+    }
+
+    SECTION("WH-1000XM4 keeps its noise control inquiry") {
+        ProtocolV1 v1(session, SonyModel::WH1000XM4);
+        fake.queueReply({
+            SonyFrame{ .type = DataType::Ack, .sequence = 1 },
+            SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0x67, 0x02, 1, 2, 2, 1, 0, 0} }
+        });
+        v1.initDevice();
+        REQUIRE(firstRequestPayload(fake) == std::vector<uint8_t>{0x66, 0x02});
+    }
+}
+
 TEST_CASE("ProtocolV1: explicit regression - battery request must NEVER send opcode 0x22", "[protocol][v1][regression]")
 {
     FakeTransport fake;

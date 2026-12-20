@@ -70,6 +70,8 @@ TEST_CASE("Connecting a V1 device by name never sends the power-off opcode",
 
     REQUIRE(service.activeDevice() != nullptr);
     CHECK(service.activeDevice()->protocolVersion() == SonyProtocolVersion::V1);
+    REQUIRE_FALSE(transport->opcodes.empty());
+    CHECK(transport->opcodes.front() == 0x00);
     CHECK_FALSE(transport->sent(kPowerOffOnV1));
 }
 

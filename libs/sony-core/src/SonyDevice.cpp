@@ -133,7 +133,7 @@ protocol::DeviceEventDispatcher& SonyDevice::events() noexcept {
 void SonyDevice::_setupSession() {
     _session = std::make_unique<protocol::SonyProtocolSession>(_transport.get());
     if (_version == SonyProtocolVersion::V1) {
-        _protocol = std::make_unique<protocol::ProtocolV1>(*_session);
+        _protocol = std::make_unique<protocol::ProtocolV1>(*_session, _profile.model);
     } else {
         _protocol = std::make_unique<protocol::ProtocolV2>(*_session, _capabilities.tenBandEqualizer,
                                                            _capabilities.noiseControlLayout,

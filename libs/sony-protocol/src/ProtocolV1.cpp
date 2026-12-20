@@ -40,11 +40,20 @@ constexpr auto kTimeout = std::chrono::milliseconds(1000);
 
 } // namespace
 
-ProtocolV1::ProtocolV1(SonyProtocolSession& session)
-    : _session(session) {}
+ProtocolV1::ProtocolV1(SonyProtocolSession& session, SonyModel model)
+    : _session(session), _model(model) {}
 
 void ProtocolV1::initDevice() {
-    // V1 does not require an init handshake like V2; best-effort poll of
+    // On XM3 firmware 4.5.2, battery and noise inquiries get ACKs but no
+    // data until the host requests the protocol version (00 00 -> 01 00).
+    if (_model == SonyModel::WH1000XM3) {
+        _session.sendAndAwaitResponse(
+            SonyFrame{ .type = DataType::DataMdr, .payload = {0x00, 0x00} },
+            0x01, 0x00, std::chrono::milliseconds(1500));
+        return;
+    }
+
+    // Other V1 models start with a best-effort poll of
     // ambient state. The first reply after connecting is the slow one on a
     // WH-1000XM4 (well past 500 ms), and giving up early leaves its late ACK
     // and data frame to collide with the next request, so wait as long as
