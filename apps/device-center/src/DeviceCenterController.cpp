@@ -103,6 +103,11 @@ void DeviceCenterController::_applySnapshot(const QByteArray& data) {
 QString DeviceCenterController::deviceName() const { return _deviceName; }
 QString DeviceCenterController::deviceAddress() const { return _deviceAddress; }
 bool DeviceCenterController::isConnected() const { return _connected; }
+bool DeviceCenterController::searching() const {
+    // busy covers a connect the user just asked for; its state arrives later.
+    return !_connected && (_busy || _connectionState == "searching"
+        || _connectionState == "connecting" || _connectionState == "retrying");
+}
 int DeviceCenterController::batteryLevel() const { return _batteryLevel; }
 bool DeviceCenterController::isCharging() const { return _isCharging; }
 QString DeviceCenterController::noiseControlMode() const { return _noiseControlMode; }
