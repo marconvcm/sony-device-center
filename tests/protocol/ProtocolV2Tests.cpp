@@ -362,3 +362,36 @@ TEST_CASE("ProtocolV2: WF-1000XM4 collects TWS records after an aggregate reply"
         CHECK_FALSE(state.caseBattery);
     }
 }
+
+TEST_CASE("ProtocolV2: initDevice fails when the init handshake is not answered", "[protocol][v2]")
+{
+    // A WH-1000XM6 that is busy with another multipoint host ACKs the init
+    // request 00 00 but never sends the 01 reply, and answers nothing after
+    // it. The handshake must report that instead of passing silently.
+    ReplyingFakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+
+    ProtocolV2 v2(session, true, NoiseControlLayout::Wh1000Xm6);
+    fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 1 } });
+
+    REQUIRE_THROWS_AS(v2.initDevice(), SonyException);
+
+    auto sent = FrameCodec::decode(fake.sentFrames().front());
+    REQUIRE(sent.payload == std::vector<uint8_t>{0x00, 0x00});
+}
+
+TEST_CASE("ProtocolV2: initDevice succeeds when the init handshake is answered", "[protocol][v2]")
+{
+    ReplyingFakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+
+    ProtocolV2 v2(session, true, NoiseControlLayout::Wh1000Xm6);
+    // Captured from a WH-1000XM6 (firmware 3.1.5): 00 00 -> 01 00 03 00 30 32 00 00
+    fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 1 },
+                      SonyFrame{ .type = DataType::DataMdr, .sequence = 1,
+                                 .payload = {0x01, 0x00, 0x03, 0x00, 0x30, 0x32, 0x00, 0x00} } });
+
+    REQUIRE_NOTHROW(v2.initDevice());
+}

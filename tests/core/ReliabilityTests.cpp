@@ -77,6 +77,30 @@ TEST_CASE("Lifecycle retries with backoff and rediscovers without a restart", "[
         if (!frame.payload.empty()) CHECK(frame.payload[0] != 0x22);
     }
 }
+TEST_CASE("Lifecycle reconnects a V2 device that leaves the init handshake unanswered", "[core][recovery]") {
+    // Issue #11: a WH-1000XM6 that is busy with another multipoint host ACKs
+    // the init request but never answers it or anything after it. The link
+    // stays up, so without a failed connect the service would report a
+    // connected device with no battery for the whole session.
+    auto now = DeviceService::Clock::time_point{};
+    auto transport = std::make_shared<ReplyTransport>();
+    auto discovery = std::make_shared<FakeDeviceDiscovery>();
+    discovery->addDevice({"WH-1000XM5", DeviceAddress("11:22:33:44:55:66"), true, true});
+    transport->silentConnections = 1;
+    DeviceService service(transport, discovery, [&] { return now; });
+    service.startAutoConnect("11:22:33:44:55:66");
+
+    service.tick();
+    CHECK(transport->attempts.size() == 1);
+    CHECK_FALSE(service.isConnected());
+    CHECK(service.connectionState() == "retrying");
+
+    now += std::chrono::seconds(1); service.tick();
+    REQUIRE(service.isConnected());
+    CHECK(transport->attempts.size() == 2);
+    REQUIRE(service.snapshot()->battery.main.has_value());
+    CHECK(*service.snapshot()->battery.main == 85);
+}
 TEST_CASE("Lifecycle prefers connected candidates and honors explicit selection", "[core][recovery]") {
     auto transport = std::make_shared<ReplyTransport>();
     auto discovery = std::make_shared<FakeDeviceDiscovery>();

@@ -37,7 +37,15 @@ public:
                     // Auto-respond to known inquiry requests
                     if (!frame.payload.empty()) {
                         uint8_t op = frame.payload[0];
-                        if (op == 0x22) { // Battery query
+                        if (op == 0x00) { // V2 init handshake
+                            // Sequence 0, so the next reply (sequence 1) is not
+                            // dropped as a duplicate of this one.
+                            queueIncoming(FrameCodec::encode(SonyFrame{
+                                .type = DataType::DataMdr,
+                                .sequence = 0,
+                                .payload = {0x01, 0x00}
+                            }));
+                        } else if (op == 0x22) { // Battery query
                             queueIncoming(FrameCodec::encode(SonyFrame{
                                 .type = DataType::DataMdr,
                                 .sequence = 1,

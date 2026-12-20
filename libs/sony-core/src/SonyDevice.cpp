@@ -66,7 +66,12 @@ void SonyDevice::connect(const transport::DeviceAddress& address, std::string_vi
         try {
             _protocol->initDevice();
         } catch (const SonyException& ex) {
+            // Only V2 reports a failed handshake; V1 init is best-effort. A V2
+            // link whose handshake went unanswered stays silent, so fail the
+            // connect and let the caller retry on a fresh connection (#11).
             Logger::warn(LogCategory::Device, "Device init handshake failed: " + std::string(ex.what()));
+            if (_session) _session->disconnect();
+            throw;
         }
     }
 
