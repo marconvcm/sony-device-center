@@ -29,7 +29,7 @@ void printHelp() {
               << "  battery                    Display battery percentage and charging state\n"
               << "  anc on|off                 Enable or disable Active Noise Cancelling\n"
               << "  ambient <1-20>|off         Set Ambient Sound level or turn ambient off\n"
-              << "  eq get                     Display active Equalizer preset and band levels\n"
+              << "  eq [get]                   Display active Equalizer preset and band levels\n"
               << "  eq preset <name>           Set Equalizer preset (bright, bass-boost, vocal, etc.)\n"
               << "  eq custom <cb> <b1..b5>    Apply custom Clear Bass (-10..10) and 5 EQ bands\n"
               << "  eq <preset>                Shorthand for eq preset <preset>\n"
