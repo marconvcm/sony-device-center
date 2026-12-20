@@ -3,6 +3,7 @@
 #include "sony/core/IpcServer.h"
 #include "sony/core/IpcClient.h"
 #include "sony/core/DeviceService.h"
+#include "sony/core/JsonProtocol.h"
 #include "sony/protocol/FrameCodec.h"
 #include "sony/transport/FakeTransport.h"
 
@@ -270,10 +271,10 @@ TEST_CASE("IpcProtocol execution through DeviceService", "[core][ipc]") {
         CHECK(dseeResp.success);
         CHECK(service.snapshot()->dsee == true);
 
-        // Auto Power Off
-        auto apoResp = IpcProtocol::execute(IpcProtocol::parseCommand("apo 3"), service);
+        // Auto Power Off (WH-1000XM5: when removed = 5, never = 0)
+        auto apoResp = IpcProtocol::execute(IpcProtocol::parseCommand("apo 5"), service);
         CHECK(apoResp.success);
-        CHECK(service.snapshot()->autoPowerOff == 3);
+        CHECK(service.snapshot()->autoPowerOff == 5);
 
         service.disconnect();
         CHECK_FALSE(service.isConnected());
@@ -304,6 +305,47 @@ TEST_CASE("IpcProtocol execution through DeviceService", "[core][ipc]") {
 
         service.disconnect();
     }
+}
+
+TEST_CASE("WH-1000XM6 auto power off accepts only its two choices", "[core][ipc]") {
+    // The XM6 offers "Off when headphones are removed" (index 5, 28 05 10 00)
+    // and "Do not turn off" (index 0, 28 05 11 00). The timer values of other
+    // models (indices 1-4) must not be sent to it.
+    auto transport = std::make_shared<AutoAckFakeTransport>();
+    auto discovery = std::make_shared<FakeDeviceDiscovery>();
+    DeviceService service(transport, discovery);
+    service.connect(DeviceAddress("11:22:33:44:55:66"), "WH-1000XM6");
+    REQUIRE(service.isConnected());
+
+    auto sentApo = [&] {
+        std::vector<std::vector<uint8_t>> out;
+        for (const auto& raw : transport->sentFrames()) {
+            auto f = FrameCodec::decode(raw);
+            if (f.type == DataType::DataMdr && f.payload.size() >= 2 && f.payload[0] == 0x28 && f.payload[1] == 0x05)
+                out.push_back(f.payload);
+        }
+        return out;
+    };
+
+    auto bad = IpcProtocol::execute(IpcProtocol::parseCommand("apo 1"), service);
+    CHECK_FALSE(bad.success);
+    CHECK(sentApo().empty());
+
+    auto removed = IpcProtocol::execute(IpcProtocol::parseCommand("apo 5"), service);
+    CHECK(removed.success);
+    auto never = IpcProtocol::execute(IpcProtocol::parseCommand("apo 0"), service);
+    CHECK(never.success);
+    REQUIRE(sentApo() == std::vector<std::vector<uint8_t>>{{0x28, 0x05, 0x10, 0x00}, {0x28, 0x05, 0x11, 0x00}});
+
+    auto json = JsonProtocol::execute({{"version", 1}, {"id", 1}, {"method", "autoPowerOff"}, {"params", {{"index", 3}}}}, service);
+    CHECK(json["ok"] == false);
+    CHECK(sentApo().size() == 2);
+
+    auto snap = JsonProtocol::execute({{"version", 1}, {"id", 2}, {"method", "snapshot"}}, service);
+    CHECK(snap["data"]["capabilities"]["autoPowerOffChoices"] == "wearOrNever");
+    CHECK(snap["data"]["capabilities"]["adaptiveVolume"] == false);
+
+    service.disconnect();
 }
 
 TEST_CASE("IpcServer and IpcClient end-to-end communication over socket", "[core][ipc]") {

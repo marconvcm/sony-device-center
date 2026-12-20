@@ -324,6 +324,11 @@ void SonyDevice::setDsee(bool enabled) {
 
 void SonyDevice::setAutoPowerOff(int index) {
     if (!_protocol) return;
+    if (!protocol::autoPowerOffIndexSupported(_capabilities, index))
+        throw SonyException(SonyErrorCode::Unsupported,
+                            "Auto power off value " + std::to_string(index) + " is not supported by this device" +
+                            (_capabilities.autoPowerOffChoices == protocol::AutoPowerOffChoices::WearOrNever
+                                 ? " (use 5 = when removed, 0 = never)" : ""));
     _protocol->setAutoPowerOff(index);
     {
         std::lock_guard lock(_stateMutex);
