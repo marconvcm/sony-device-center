@@ -1038,13 +1038,23 @@ ApplicationWindow {
                                     anchors.fill: parent
                                     fillMode: Image.PreserveAspectFit
                                     source: "../" + controller.heroImagePath
-                                    opacity: controller.connected ? 1.0 : 0.35
+                                    // Which headset will answer is not known while searching.
+                                    opacity: controller.searching ? 0.0 : controller.connected ? 1.0 : 0.35
                                     scale: heroHover.hovered ? 1.06 : 1.0
 
                                     Behavior on scale { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
                                     Behavior on opacity { NumberAnimation { duration: window.tSlow } }
 
                                     HoverHandler { id: heroHover }
+                                }
+
+                                Glyph {
+                                    anchors.centerIn: parent
+                                    path: window.icons.bluetooth
+                                    size: 72
+                                    color: window.txtFaint
+                                    opacity: controller.searching ? 1 : 0
+                                    Behavior on opacity { NumberAnimation { duration: window.tSlow } }
                                 }
 
                                 // Spins until a headset is connected.
