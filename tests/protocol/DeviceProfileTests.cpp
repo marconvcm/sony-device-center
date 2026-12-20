@@ -187,6 +187,23 @@ TEST_CASE("Equalizer preset names round-trip", "[protocol][eq]") {
     }
 }
 
+TEST_CASE("WH-1000XM6 equalizer presets carry the Sound Connect names", "[protocol][eq]") {
+    // IDs from the XM6's capability reply (fw 3.1.5):
+    //   51 04 0a 0d 09 00 00 30 00 31 00 32 00 33 00 20 00 a0 00 a1 00 a2 00
+    // Names as Sound Connect shows them; each was selected in Sound Connect and
+    // matched to its 58 04 <id> 00 frame in a btsnoop capture.
+    const std::vector<std::pair<int, std::string>> xm6{
+        {0x00, "Off"}, {0x30, "Heavy"}, {0x31, "Clear"}, {0x32, "Hard"}, {0x33, "Soft"},
+        {0x20, "Game"}, {0xa0, "Manual"}, {0xa1, "Custom 1"}, {0xa2, "Custom 2"}};
+    for (const auto& [code, name] : xm6) {
+        CHECK(equalizerPresetName(code) == name);
+        CHECK(equalizerPresetFromName(name) == code);
+    }
+    CHECK(equalizerPresetFromName("custom-1") == 0xa1);
+    CHECK(equalizerPresetFromName("custom-2") == 0xa2);
+    CHECK(equalizerPresetFromName("heavy") == 0x30);
+}
+
 TEST_CASE("Equalizer preset lookup is case-insensitive and accepts aliases", "[protocol][eq]") {
     CHECK(equalizerPresetFromName("BASS-BOOST") == 0x16);
     CHECK(equalizerPresetFromName("bass") == 0x16);
