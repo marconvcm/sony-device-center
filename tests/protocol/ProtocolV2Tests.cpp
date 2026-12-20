@@ -325,6 +325,21 @@ TEST_CASE("ProtocolV2: WF-1000XM4 validates readback before any write", "[protoc
     }
 }
 
+TEST_CASE("ProtocolV2: over-ear models are not asked for earbud battery records", "[protocol][v2]") {
+    ReplyingFakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+    ProtocolV2 v2(session, false, NoiseControlLayout::Standard, false, false);
+    // The WH-1000XM5 only ACKs while it starts up.
+    fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=1}});
+    const auto state = v2.getBattery();
+    CHECK_FALSE(state.main); CHECK_FALSE(state.left);
+    CHECK_FALSE(state.right); CHECK_FALSE(state.caseBattery);
+    const auto sent = fake.sentFrames();
+    REQUIRE(sent.size() == 1);
+    CHECK(FrameCodec::decode(sent[0]).payload == std::vector<uint8_t>{0x22, 0x00});
+}
+
 TEST_CASE("ProtocolV2: WF-1000XM4 collects TWS records after an aggregate reply", "[protocol][v2][wf-xm4]") {
     ReplyingFakeTransport fake;
     SonyProtocolSession session(&fake);
