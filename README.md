@@ -97,7 +97,11 @@ that is the only way this table improves. `sonyctl -v info` output is ideal.
    sudo apt update && sudo apt install -y \
        build-essential cmake git \
        libbluetooth-dev libdbus-1-dev libglfw3-dev \
-       qt6-base-dev qt6-declarative-dev qml6-module-qtquick-controls
+       qt6-base-dev qt6-declarative-dev \
+       qml6-module-qtquick qml6-module-qtquick-controls \
+       qml6-module-qtquick-templates qml6-module-qtquick-layouts \
+       qml6-module-qtquick-shapes qml6-module-qtquick-window \
+       qml6-module-qtqml-workerscript
 
    # Fedora
    sudo dnf install -y \
