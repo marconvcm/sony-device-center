@@ -4,6 +4,7 @@
 #include <QThread>
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 #include <memory>
 #include <string>
@@ -51,6 +52,8 @@ class DeviceCenterController : public QObject {
     Q_PROPERTY(bool hasClearBass READ hasClearBass NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool tenBandEqualizer READ tenBandEqualizer NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool hasDsee READ hasDsee NOTIFY capabilitiesChanged)
+    Q_PROPERTY(QString dseeName READ dseeName NOTIFY capabilitiesChanged)
+    Q_PROPERTY(QStringList autoPowerOffOptions READ autoPowerOffOptions NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool hasSpeakToChat READ hasSpeakToChat NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool hasAdaptiveVolume READ hasAdaptiveVolume NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool autoPowerOffWearOrNever READ autoPowerOffWearOrNever NOTIFY capabilitiesChanged)
@@ -100,6 +103,8 @@ public:
     [[nodiscard]] bool hasClearBass() const;
     [[nodiscard]] bool tenBandEqualizer() const;
     [[nodiscard]] bool hasDsee() const;
+    [[nodiscard]] QString dseeName() const;
+    [[nodiscard]] QStringList autoPowerOffOptions() const;
     [[nodiscard]] bool hasSpeakToChat() const;
     [[nodiscard]] bool hasAdaptiveVolume() const;
     [[nodiscard]] bool autoPowerOffWearOrNever() const;

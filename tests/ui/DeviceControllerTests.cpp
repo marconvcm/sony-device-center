@@ -38,6 +38,18 @@ public:
 class DeviceControllerTests : public QObject {
     Q_OBJECT
 private slots:
+    void xm3AudioFeaturesUseModelSpecificNamesAndTimers() {
+        auto transport = std::make_shared<ReplyTransport>();
+        auto service = std::make_shared<core::DeviceService>(transport);
+        service->connect(transport::DeviceAddress("11:22:33:44:55:66"), "WH-1000XM3");
+        DeviceCenterController controller(nullptr, service);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 2000);
+        QVERIFY(controller.hasDsee());
+        QCOMPARE(controller.dseeName(), QString("DSEE HX"));
+        QCOMPARE(controller.autoPowerOffOptions(), QStringList({"Off", "5 Minutes", "30 Minutes", "1 Hour", "3 Hours"}));
+        QVERIFY(controller.dsee());
+        QVERIFY_EXCEPTION_THROWN(service->activeDevice()->setAutoPowerOff(5), sony::SonyException);
+    }
     void twsBatteryReadingsAreExposedAndCleared() {
         auto transport = std::make_shared<ReplyTransport>();
         auto service = std::make_shared<core::DeviceService>(transport);

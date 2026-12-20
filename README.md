@@ -53,7 +53,7 @@ real hardware.
 | Device | Protocol | Status | Notes |
 | :--- | :---: | :--- | :--- |
 | **WH-1000XM5** | V2 | ✅ Verified | Maintainer's device |
-| **WH-1000XM3** | V1 | ✅ Verified | EQ/Clear Bass verified with SBC; select SBC before editing EQ. LDAC writes are not applied. |
+| **WH-1000XM3** | V1 | ✅ Verified | Codec readback, EQ/Clear Bass (SBC only; select SBC before editing EQ, LDAC writes are not applied), DSEE HX Off/Auto, idle shutdown timers and firmware readback verified on Linux (firmware 2.0.0). DSEE HX processing requires SBC/AAC with EQ, Surround and Sound Position off. |
 | **WH-1000XM6** | V2 | ⚠️ Partially working | 10-band EQ verified by the contributor on firmware 3.1.5 ([#44](../../pull/44)); noise-control readback remains unresolved, battery intermittent ([#11](../../issues/11)) |
 | **WF-1000XM6** | V2 | ✅ Verified | Community report |
 | **MDR-1000X** | V1 | ❌ Known broken | Shows as disconnected, no controls work ([#12](../../issues/12)) |

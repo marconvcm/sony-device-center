@@ -171,9 +171,13 @@ std::string Logger::describePayload(std::span<const uint8_t> payload) {
         case 0xe6:
             return "DSEE_GET";
         case 0xe7:
-            return (payload.size() >= 3 && payload[2] != 0) ? "DSEE_RET enabled=1" : "DSEE_RET enabled=0";
         case 0xe8:
-            return (payload.size() >= 3 && payload[2] != 0) ? "DSEE_SET enabled=1" : "DSEE_SET enabled=0";
+        {
+            const size_t index = payload.size() >= 2 && payload[1] == 0x02 ? 3 : 2;
+            const std::string prefix = opcode == 0xe7 ? "DSEE_RET" : "DSEE_SET";
+            if (payload.size() <= index) return prefix;
+            return prefix + (payload[index] ? " enabled=1" : " enabled=0");
+        }
         default:
             break;
     }

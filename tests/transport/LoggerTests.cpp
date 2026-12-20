@@ -107,6 +107,9 @@ TEST_CASE("Developer diagnostic payload description", "[logger]") {
     CHECK(Logger::describePayload(dseeGet) == "DSEE_GET");
     std::vector<uint8_t> dseeSet = {0xe8, 0x01, 0x01};
     CHECK(Logger::describePayload(dseeSet) == "DSEE_SET enabled=1");
+    CHECK(Logger::describePayload(std::vector<uint8_t>{0xe7, 2, 0, 1}) == "DSEE_RET enabled=1");
+    CHECK(Logger::describePayload(std::vector<uint8_t>{0xe8, 2, 0, 0}) == "DSEE_SET enabled=0");
+    CHECK(Logger::describePayload(std::vector<uint8_t>{0xe7, 2, 0}) == "DSEE_RET");
 }
 
 TEST_CASE("Developer logging TX and RX formatting", "[logger]") {

@@ -44,7 +44,7 @@ TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known mode
         REQUIRE(profile.model == SonyModel::WH1000XM3);
         REQUIRE(profile.protocol == SonyProtocolVersion::V1);
         REQUIRE(profile.capabilities.codecInfo);
-        REQUIRE_FALSE(profile.capabilities.firmwareInfo);
+        REQUIRE(profile.capabilities.firmwareInfo);
     }
 
     SECTION("WH-1000XM3 advertises verified five-band EQ and Clear Bass")
@@ -53,6 +53,17 @@ TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known mode
         REQUIRE(profile.capabilities.equalizer);
         REQUIRE(profile.capabilities.clearBass);
         REQUIRE_FALSE(profile.capabilities.tenBandEqualizer);
+    }
+
+    SECTION("WH-1000XM3 advertises verified DSEE HX, idle timers and firmware")
+    {
+        const auto profile = DeviceProfileRegistry::getProfileForDevice("WH-1000XM3");
+        REQUIRE(profile.capabilities.dsee);
+        REQUIRE(profile.capabilities.autoPowerOff);
+        REQUIRE(profile.capabilities.firmwareInfo);
+        REQUIRE_FALSE(profile.capabilities.wearSensor);
+        REQUIRE_FALSE(profile.capabilities.speakToChat);
+        REQUIRE_FALSE(profile.capabilities.adaptiveVolume);
     }
 
     SECTION("WH-1000XM4 (V1)")

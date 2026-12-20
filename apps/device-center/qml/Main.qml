@@ -1680,7 +1680,9 @@ ApplicationWindow {
 
                         Repeater {
                             model: [
-                                { key: "dsee",     title: "DSEE Extreme",    desc: "AI restores the highs that compression threw away", glyph: window.icons.sparkle },
+                                { key: "dsee", title: controller.dseeName,
+                                  desc: controller.dseeName === "DSEE HX" ? "Auto: active with SBC/AAC when EQ and surround effects are off" : "AI restores the highs that compression threw away",
+                                  glyph: window.icons.sparkle },
                                 { key: "speak",    title: "Speak-to-Chat",   desc: "Pauses playback and opens ambient when you talk",   glyph: window.icons.mic },
                                 { key: "adaptive", title: "Adaptive Volume", desc: "Balances level against your surroundings",          glyph: window.icons.sliders }
                             ]
@@ -1822,8 +1824,8 @@ ApplicationWindow {
                                         if (!wearOrNever) return comboIndex
                                         return comboIndex === 0 ? 5 : 0
                                     }
-                                    model: wearOrNever ? ["When removed", "Never"]
-                                                       : ["Off", "5 Minutes", "15 Minutes", "30 Minutes", "1 Hour", "3 Hours"]
+                                    model: wearOrNever ? ["When removed", "Never"] : controller.autoPowerOffOptions
+                                    enabled: controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" && !controller.busy
                                     currentIndex: controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? toCombo(controller.autoPowerOff) : -1
                                     Connections {
                                         target: controller
