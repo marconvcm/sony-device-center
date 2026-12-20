@@ -51,11 +51,11 @@ void SonyDevice::connect(const transport::DeviceAddress& address, std::string_vi
 
     {
         std::lock_guard lock(_stateMutex);
-        _state = {}; _refreshStep = 0;
+        _state = {}; _refreshStep = 0; _colorAttempts = 0;
         const auto& c = _capabilities;
         for (const auto& [name, supported] : std::initializer_list<std::pair<std::string, bool>>{
             {"battery",c.battery},{"noiseControl",c.noiseCancelling || c.ambientSound},
-            {"equalizer",c.equalizer},{"dsee",c.dsee},{"codec",c.codecInfo},{"firmware",c.firmwareInfo},
+            {"equalizer",c.equalizer},{"dsee",c.dsee},{"codec",c.codecInfo},{"firmware",c.firmwareInfo},{"color",c.colorInfo},
             {"speakToChat",c.speakToChat},{"adaptiveVolume",c.adaptiveVolume},{"autoPowerOff",c.autoPowerOff}})
             _state.features[name].availability = supported ? "unknown" : "unsupported";
     }
@@ -175,6 +175,8 @@ void SonyDevice::refreshAll() {
     refreshNoiseControl();
     refreshEqualizer();
     refreshDsee();
+    // Read here and not only while polling, so the GUI shows the right artwork at once.
+    refreshColor();
 }
 
 void SonyDevice::refreshBattery() {
@@ -405,6 +407,24 @@ void SonyDevice::refreshFirmware() {
     _dispatcher.dispatch(protocol::DeviceStateChanged{snapshot()});
 }
 
+void SonyDevice::refreshColor() {
+    if (!_protocol || !_capabilities.colorInfo) return;
+    {
+        // The color never changes, so one answer per connection is enough. A
+        // headset that has just connected can miss the first request.
+        std::lock_guard lock(_stateMutex);
+        if (_state.colorCode || _colorAttempts >= 3) return;
+        ++_colorAttempts;
+    }
+    try {
+        const int value = _protocol->getColorCode();
+        std::lock_guard lock(_stateMutex);
+        _state.colorCode = value;
+        _markSuccess("color");
+    } catch (const SonyException& ex) { _markError("color", ex); }
+    _dispatcher.dispatch(protocol::DeviceStateChanged{snapshot()});
+}
+
 void SonyDevice::refreshSettingsStep() {
     if (!_protocol || !isConnected()) return;
     // Nine steps, each scheduled separately. Optional features are never probed
@@ -415,6 +435,7 @@ void SonyDevice::refreshSettingsStep() {
     if (step == 2) { refreshDsee(); return; }
     if (step == 3) { refreshCodec(); return; }
     if (step == 4) { refreshFirmware(); return; }
+    if (step == 8) { refreshColor(); return; }
     std::string feature;
     try {
         if (step == 5 && _capabilities.speakToChat) {

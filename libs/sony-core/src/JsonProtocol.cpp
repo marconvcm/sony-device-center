@@ -43,7 +43,7 @@ Json JsonProtocol::snapshot(IDeviceService& service) {
             {"clearBass", s->equalizer.clearBass}, {"bands", s->equalizer.bands}}},
         {"dsee", s->dsee}, {"speakToChat", s->speakToChat}, {"adaptiveVolume", s->adaptiveVolume},
         {"autoPowerOff", s->autoPowerOff}, {"codec", s->codec.empty() ? "Unknown" : s->codec},
-        {"firmware", s->firmware.empty() ? "Unknown" : s->firmware}
+        {"firmware", s->firmware.empty() ? "Unknown" : s->firmware}, {"colorCode", optional(s->colorCode)}
     };
 }
 Json JsonProtocol::execute(const Json& request, IDeviceService& service) {

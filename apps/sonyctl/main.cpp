@@ -151,12 +151,13 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Connecting doesn't read the codec or firmware. sonyd fills them in from
+    // Connecting doesn't read codec, firmware or color. sonyd fills them in from
     // its polling loop; a one-shot direct session has to ask before printing.
     if (cmd.type == IpcCommandType::Info) {
         if (auto* device = service.activeDevice(); device && device->isConnected()) {
             device->refreshCodec();
             device->refreshFirmware();
+            device->refreshColor();
         }
     }
 

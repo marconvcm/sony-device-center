@@ -41,6 +41,7 @@ public:
     void setDsee(bool enabled) override;
 
     std::string getFirmwareVersion() override;
+    int getColorCode() override;
     std::string getCodec() override;
 
     int getAutoPowerOff() override;

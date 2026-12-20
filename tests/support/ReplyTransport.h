@@ -12,10 +12,11 @@ public:
     // never sends a data reply. Seen on a WH-1000XM6 that was busy with another
     // multipoint host: the link is up but the device stays silent.
     std::atomic<int> silentConnections{0};
-    // Replies to the firmware (04 02) and codec (12 02) inquiries. Empty means
+    // Replies to firmware (04 02), codec (12 02) and color (04 03). Empty means
     // the request is ACKed but not answered.
     std::vector<uint8_t> firmwareReply;
     std::vector<uint8_t> codecReply;
+    std::vector<uint8_t> colorReply;
     void connect(const sony::transport::DeviceAddress& address) override {
         attempts.push_back(address.str());
         if (address.str() == failAddress) throw sony::SonyException(sony::SonyErrorCode::TransportFailure, "Device is off");
@@ -50,6 +51,7 @@ public:
         if (p[0] == 0xe6) reply = p[1] == 2 ? std::vector<uint8_t>{0xe7,2,0,1} : std::vector<uint8_t>{0xe7,1,0};
         if (p == std::vector<uint8_t>{0x04, 0x02}) reply = firmwareReply;
         if (p == std::vector<uint8_t>{0x12, 0x02}) reply = codecReply;
+        if (p == std::vector<uint8_t>{0x04, 0x03}) reply = colorReply;
         if (!reply.empty()) notify(reply);
         return count;
     }

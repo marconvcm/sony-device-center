@@ -176,6 +176,7 @@ IpcResponse IpcProtocol::execute(const IpcCommand& cmd, IDeviceService& service)
                 << "Protocol: " << (dev->protocolVersion() == SonyProtocolVersion::V1 ? "v1" : "v2") << "\n"
                 << "Firmware: " << (snap->firmware.empty() ? "Unknown" : snap->firmware) << "\n"
                 << "Codec: " << (snap->codec.empty() ? "Unknown" : snap->codec) << "\n";
+            if (snap->colorCode) oss << "Color code: " << *snap->colorCode << "\n";
             if (snap->battery.main.has_value()) {
                 oss << "Battery: " << *snap->battery.main << "%\n";
             }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sony/transport/SonyError.h"
 #include "SemanticTypes.h"
 #include <string>
 #include <vector>
@@ -34,6 +35,10 @@ public:
     virtual void setDsee(bool enabled) = 0;
 
     virtual std::string getFirmwareVersion() = 0;
+    // Sony's code for the color of this headset. V2 only.
+    virtual int getColorCode() {
+        throw SonyException(SonyErrorCode::Unsupported, "Color is not supported on this protocol");
+    }
     virtual std::string getCodec() = 0;
 
     virtual int getAutoPowerOff() = 0;

@@ -49,6 +49,7 @@ public:
     void refreshDsee();
     void refreshCodec();
     void refreshFirmware();
+    void refreshColor();
     void refreshSettingsStep();
 
     // Control operations
@@ -64,6 +65,7 @@ public:
 
 private:
     unsigned _refreshStep{0};
+    unsigned _colorAttempts{0};
     void _markSuccess(const std::string& feature);
     void _markError(const std::string& feature, const SonyException& ex);
     void _setupSession();
