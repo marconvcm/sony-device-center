@@ -101,6 +101,8 @@ TEST_CASE("Lifecycle reconnects a V2 device that leaves the init handshake unans
     CHECK(transport->attempts.size() == 2);
     REQUIRE(service.snapshot()->battery.main.has_value());
     CHECK(*service.snapshot()->battery.main == 85);
+}
+
 TEST_CASE("Codec and firmware can be read without the polling loop", "[core][device]") {
     // Replies captured from a WH-1000XM6 (fw 3.1.5) and a WH-1000XM5 (fw 2.5.1).
     auto transport = std::make_shared<ReplyTransport>();
