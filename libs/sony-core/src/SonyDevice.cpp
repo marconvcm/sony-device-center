@@ -284,9 +284,17 @@ void SonyDevice::setAmbient(int level, bool focusOnVoice) {
     setNoiseControl(nc);
 }
 
+void SonyDevice::_requireEqualizerCodec() {
+    // XM3 ACKs EQ writes over LDAC but does not apply them; SBC is verified.
+    if (_profile.model == protocol::SonyModel::WH1000XM3 && _protocol->getCodec() != "SBC")
+        throw SonyException(SonyErrorCode::Unsupported,
+            "WH-1000XM3 equalizer requires SBC. Select the SBC Bluetooth audio profile and retry.");
+}
+
 void SonyDevice::setEqualizerPreset(int preset) {
     if (preset < 0 || preset > 255) return;
     if (!_protocol) return;
+    _requireEqualizerCodec();
     _protocol->setEqualizerPreset(preset);
     {
         std::lock_guard lock(_stateMutex);
@@ -299,6 +307,7 @@ void SonyDevice::setEqualizerPreset(int preset) {
 
 void SonyDevice::setEqualizerCustom(int clearBass, const std::vector<int>& bands) {
     if (!_protocol) return;
+    _requireEqualizerCodec();
     _protocol->setEqualizerCustom(clearBass, bands);
     {
         std::lock_guard lock(_stateMutex);

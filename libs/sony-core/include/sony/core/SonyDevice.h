@@ -67,6 +67,7 @@ private:
     void _markSuccess(const std::string& feature);
     void _markError(const std::string& feature, const SonyException& ex);
     void _setupSession();
+    void _requireEqualizerCodec();
     void _onNotification(const protocol::SonyFrame& frame);
 
     std::shared_ptr<transport::ITransport> _transport;
