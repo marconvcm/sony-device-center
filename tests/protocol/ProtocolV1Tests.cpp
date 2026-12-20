@@ -33,31 +33,72 @@ void queueReply(FakeTransport& fake, std::vector<uint8_t> payload) {
 
 } // namespace
 
-TEST_CASE("ProtocolV1: only the XM3 starts with a protocol version request", "[protocol][v1]")
+TEST_CASE("ProtocolV1: discovers the protocol before querying device state", "[protocol][v1][regression]")
 {
     ReplyingFakeTransport fake;
     SonyProtocolSession session(&fake);
     session.connect("11:22:33:44:55:66");
+    ProtocolV1 v1(session);
 
-    SECTION("WH-1000XM3 firmware 4.5.2") {
-        ProtocolV1 v1(session, SonyModel::WH1000XM3);
+    SECTION("discovery receives an answer") {
         fake.queueReply({
             SonyFrame{ .type = DataType::Ack, .sequence = 1 },
-            SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0x01, 0x00, 0x40, 0x10} }
+            SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0x01, 0x00, 0x40, 0x00} }
         });
-        v1.initDevice();
-        REQUIRE(firstRequestPayload(fake) == std::vector<uint8_t>{0x00, 0x00});
     }
+    SECTION("an unanswered discovery does not prevent state queries") {
+        fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 1 } });
+    }
+    fake.queueReply({
+        SonyFrame{ .type = DataType::Ack, .sequence = 0 },
+        SonyFrame{ .type = DataType::DataMdr, .sequence = 1, .payload = {0x67, 0x02, 1, 2, 2, 1, 0, 0} }
+    });
+    fake.queueReply({
+        SonyFrame{ .type = DataType::Ack, .sequence = 1 },
+        SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0x11, 0x00, 100, 0} }
+    });
 
-    SECTION("WH-1000XM4 keeps its noise control inquiry") {
-        ProtocolV1 v1(session, SonyModel::WH1000XM4);
+    REQUIRE_NOTHROW(v1.initDevice());
+    REQUIRE(v1.getBattery().main == 100);
+    REQUIRE(dataRequestPayloads(fake) == std::vector<std::vector<uint8_t>>{
+        {0x00, 0x00}, {0x66, 0x02}, {0x10, 0x00}
+    });
+}
+
+TEST_CASE("ProtocolV1: WH-1000XM3 reports settings after discovery on firmware 4.5.2",
+          "[protocol][v1][regression]")
+{
+    ReplyingFakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+    ProtocolV1 v1(session);
+
+    // Reply payloads captured on Windows with AAC active.
+    uint8_t seq = 0;
+    auto reply = [&](std::vector<uint8_t> payload) {
         fake.queueReply({
-            SonyFrame{ .type = DataType::Ack, .sequence = 1 },
-            SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0x67, 0x02, 1, 2, 2, 1, 0, 0} }
+            SonyFrame{ .type = DataType::Ack, .sequence = static_cast<uint8_t>(seq ^ 1) },
+            SonyFrame{ .type = DataType::DataMdr, .sequence = seq, .payload = payload }
         });
-        v1.initDevice();
-        REQUIRE(firstRequestPayload(fake) == std::vector<uint8_t>{0x66, 0x02});
-    }
+        seq ^= 1;
+    };
+    reply({0x01, 0x00, 0x40, 0x10});
+    reply({0x67, 0x02, 1, 2, 2, 1, 0, 0}); // Initial noise control poll
+    reply({0x11, 0x00, 100, 0});
+    reply({0x67, 0x02, 1, 2, 2, 1, 0, 0});
+    reply({0x57, 0x01, 0, 6, 10, 10, 10, 10, 10, 10});
+    reply({0x19, 0x00, 0x02});
+    reply({0x05, 0x02, 5, '4', '.', '5', '.', '2'});
+
+    v1.initDevice();
+    REQUIRE(v1.getBattery().main == 100);
+    REQUIRE(v1.getNoiseControl().mode == NoiseControlMode::NoiseCancelling);
+    const auto eq = v1.getEqualizer();
+    CHECK(eq.preset == 0);
+    CHECK(eq.clearBass == 0);
+    CHECK(eq.bands == std::vector<int>{0, 0, 0, 0, 0});
+    CHECK(v1.getCodec() == "AAC");
+    CHECK(v1.getFirmwareVersion() == "4.5.2");
 }
 
 TEST_CASE("ProtocolV1: explicit regression - battery request must NEVER send opcode 0x22", "[protocol][v1][regression]")

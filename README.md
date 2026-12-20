@@ -68,9 +68,10 @@ updates from supported device notifications, and periodic refreshes. It shows
 unknown readings and command errors explicitly. The daemon retries unavailable
 headphones automatically. V1 battery, noise control and equalizer readings
 have been verified on the WH-1000XM4 and WH-1000XM3. On Windows, the XM3
-(firmware 4.5.2) also reported its codec and firmware version after the
-initial protocol version request. Model-specific XM6 protocol
-failures still need hardware verification. See [IPC and connection lifecycle](docs/ipc-and-lifecycle.md).
+(firmware 4.5.2) reported AAC, battery level and ANC status after protocol
+discovery. EQ readback was verified with AAC, but EQ writes were only verified
+with SBC. Model-specific XM6 protocol failures still need hardware verification.
+See [IPC and connection lifecycle](docs/ipc-and-lifecycle.md).
 
 Running something not listed, or listed as untested? Please
 [open a report](../../issues/new) with your model, firmware version and what worked —

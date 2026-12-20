@@ -1,6 +1,5 @@
 #pragma once
 
-#include "DeviceProfile.h"
 #include "IProtocol.h"
 #include "SonyProtocolSession.h"
 
@@ -13,7 +12,7 @@ namespace sony::protocol {
 // 0x10/0x11 instead.
 class ProtocolV1 : public IProtocol {
 public:
-    explicit ProtocolV1(SonyProtocolSession& session, SonyModel model = SonyModel::Unknown);
+    explicit ProtocolV1(SonyProtocolSession& session);
     ~ProtocolV1() override = default;
 
     [[nodiscard]] ProtocolGeneration generation() const noexcept override {
@@ -52,7 +51,6 @@ public:
 
 private:
     SonyProtocolSession& _session;
-    SonyModel _model;
 };
 
 } // namespace sony::protocol
