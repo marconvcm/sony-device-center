@@ -33,6 +33,38 @@ void queueReply(FakeTransport& fake, std::vector<uint8_t> payload) {
 
 } // namespace
 
+TEST_CASE("ProtocolV1: discovers the protocol before querying device state", "[protocol][v1][regression]")
+{
+    ReplyingFakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+    ProtocolV1 v1(session);
+
+    SECTION("discovery receives an answer") {
+        fake.queueReply({
+            SonyFrame{ .type = DataType::Ack, .sequence = 1 },
+            SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0x01, 0x00, 0x40, 0x00} }
+        });
+    }
+    SECTION("an unanswered discovery does not prevent state queries") {
+        fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 1 } });
+    }
+    fake.queueReply({
+        SonyFrame{ .type = DataType::Ack, .sequence = 0 },
+        SonyFrame{ .type = DataType::DataMdr, .sequence = 1, .payload = {0x67, 0x02, 1, 2, 2, 1, 0, 0} }
+    });
+    fake.queueReply({
+        SonyFrame{ .type = DataType::Ack, .sequence = 1 },
+        SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0x11, 0x00, 100, 0} }
+    });
+
+    REQUIRE_NOTHROW(v1.initDevice());
+    REQUIRE(v1.getBattery().main == 100);
+    REQUIRE(dataRequestPayloads(fake) == std::vector<std::vector<uint8_t>>{
+        {0x00, 0x00}, {0x66, 0x02}, {0x10, 0x00}
+    });
+}
+
 TEST_CASE("ProtocolV1: explicit regression - battery request must NEVER send opcode 0x22", "[protocol][v1][regression]")
 {
     FakeTransport fake;
