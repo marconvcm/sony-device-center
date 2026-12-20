@@ -99,6 +99,97 @@ TEST_CASE("Lifecycle prefers connected candidates and honors explicit selection"
         CHECK(transport->attempts.size() == 1);
     }
 }
+TEST_CASE("Lifecycle follows the headset that is connected to the computer", "[core][recovery]") {
+    const std::string first = "11:22:33:44:55:66", second = "22:22:33:44:55:66";
+    auto now = DeviceService::Clock::time_point{};
+    auto transport = std::make_shared<ReplyTransport>();
+    auto discovery = std::make_shared<FakeDeviceDiscovery>();
+    const auto setConnected = [&](bool firstConnected, bool secondConnected) {
+        discovery->setDevices({{"WH-1000XM6",DeviceAddress(first),true,firstConnected},
+            {"WH-1000XM5",DeviceAddress(second),true,secondConnected}});
+    };
+    const auto turnOff = [&](const std::string& address) {
+        setConnected(false, false);
+        transport->failAddress = address;
+        transport->simulateDisconnect();
+    };
+    const auto run = [&](DeviceService& service, int seconds) {
+        for (int i = 0; i < seconds * 2; ++i) { now += std::chrono::milliseconds(500); service.tick(); }
+    };
+    DeviceService service(transport, discovery, [&] { return now; });
+
+    SECTION("After a headset was chosen by hand") {
+        setConnected(true, false);
+        service.connect(DeviceAddress(first), "WH-1000XM6");
+        REQUIRE(service.isConnected());
+        turnOff(first);
+        run(service, 60);
+        REQUIRE_FALSE(service.isConnected());
+
+        setConnected(false, true);
+        run(service, 3);
+        REQUIRE(service.isConnected());
+        CHECK(service.selectedAddress() == second);
+    }
+    SECTION("The chosen headset wins when both are connected") {
+        setConnected(true, true);
+        service.connect(DeviceAddress(second), "WH-1000XM5");
+        transport->simulateDisconnect();
+        run(service, 1);
+        REQUIRE(service.isConnected());
+        CHECK(service.selectedAddress() == second);
+    }
+    SECTION("A newly connected headset does not wait out the retry delay") {
+        setConnected(false, false);
+        transport->failAddress = first;
+        service.startAutoConnect(first);
+        run(service, 40); // the next attempt is due at 61.5 s
+        REQUIRE_FALSE(service.isConnected());
+
+        transport->failAddress.clear();
+        setConnected(true, false);
+        run(service, 3);
+        CHECK(service.isConnected());
+    }
+    SECTION("A connected headset that keeps failing is still retried with a delay") {
+        setConnected(true, false);
+        transport->failAddress = first;
+        service.startAutoConnect(first);
+        run(service, 60);
+        // Attempts at 0.5, 1.5, 3.5, 7.5, 15.5 and 31.5 s.
+        CHECK(transport->attempts.size() == 6);
+    }
+    SECTION("A failing scan does not lengthen the retry delay") {
+        class FailingDiscovery : public FakeDeviceDiscovery {
+        public:
+            bool fail{true};
+            std::vector<sony::transport::DiscoveredDevice> discover() override {
+                if (fail) throw std::runtime_error("No Bluetooth adapter");
+                return FakeDeviceDiscovery::discover();
+            }
+        };
+        auto failing = std::make_shared<FailingDiscovery>();
+        failing->setDevices({{"WH-1000XM6",DeviceAddress(first),true,false}});
+        DeviceService other(transport, failing, [&] { return now; });
+        other.startAutoConnect();
+        run(other, 8); // attempts at 0.5, 1.5, 3.5 and 7.5 s; the next one at 15.5 s
+        failing->fail = false;
+        run(other, 7);
+        CHECK_FALSE(other.isConnected());
+        run(other, 1);
+        CHECK(other.isConnected());
+    }
+    SECTION("An address given at startup stays the only candidate") {
+        setConnected(false, false);
+        transport->failAddress = first;
+        service.startAutoConnect(first);
+        run(service, 5);
+        setConnected(false, true);
+        run(service, 40);
+        CHECK_FALSE(service.isConnected());
+        CHECK(service.selectedAddress() == first);
+    }
+}
 TEST_CASE("Retry delay doubles and is capped at thirty seconds", "[core][recovery]") {
     auto now = DeviceService::Clock::time_point{};
     auto transport = std::make_shared<ReplyTransport>();

@@ -227,7 +227,7 @@ std::vector<BluetoothDevice> WindowsBluetoothConnector::_findDevicesInRadio(BLUE
 
 	// Get the device info
 	do {
-		res.emplace_back(BluetoothDevice{ _wstringToUtf8(device_info.szName), MACBytesToString(device_info.Address.rgBytes) });
+		res.emplace_back(BluetoothDevice{ _wstringToUtf8(device_info.szName), MACBytesToString(device_info.Address.rgBytes), std::nullopt, device_info.fConnected != FALSE });
 	} while (BluetoothFindNextDevice(dev_find_handle, &device_info));
 
 	// NO more device, close the device handle

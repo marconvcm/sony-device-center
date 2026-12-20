@@ -40,11 +40,14 @@ private:
     Now _now;
     bool _automatic{false};
     bool _wasConnected{false};
+    bool _onlyTarget{false}; // the address was given at startup, not chosen in the app
     unsigned _retrySeconds{1};
-    Clock::time_point _nextAttempt{}, _nextSettings{}, _nextBattery{};
+    Clock::time_point _nextAttempt{}, _nextSettings{}, _nextBattery{}, _nextScan{};
+    std::vector<std::string> _systemConnected; // as of the last scan
     std::string _target, _selected, _connectionState{"disconnected"}, _lastError;
     void _connect(const transport::DeviceAddress& address, std::string_view name);
-
+    std::vector<DiscoveredDevice> _candidates();
+    bool _scan(const std::vector<DiscoveredDevice>& candidates);
 };
 
 } // namespace sony::core
