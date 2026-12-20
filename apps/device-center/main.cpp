@@ -1,13 +1,16 @@
-#include <QGuiApplication>
+#include <QApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QIcon>
 
 #include "DeviceCenterController.h"
+#include "TrayIcon.h"
 
 int main(int argc, char *argv[]) {
-    QGuiApplication app(argc, argv);
+    // QApplication rather than QGuiApplication: the tray icon and its context
+    // menu are Qt Widgets classes.
+    QApplication app(argc, argv);
 
     // Main.qml customises background/handle/indicator on its controls. The
     // native "Windows" and "macOS" styles Qt picks by default there refuse
@@ -31,6 +34,7 @@ int main(int argc, char *argv[]) {
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("controller", &controller);
+    sony::devicecenter::TrayIcon tray(engine, controller);
 
     const QUrl url(QStringLiteral("qrc:/qml/Main.qml"));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreated,
@@ -40,6 +44,7 @@ int main(int argc, char *argv[]) {
     }, Qt::QueuedConnection);
 
     engine.load(url);
+    tray.install();
 
     return app.exec();
 }
