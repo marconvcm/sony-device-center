@@ -104,7 +104,16 @@ that is the only way this table improves. `sonyctl -v info` output is ideal.
        gcc-c++ cmake git \
        bluez-libs-devel dbus-devel glfw-devel \
        qt6-qtbase-devel qt6-qtdeclarative-devel
+
+   # Arch
+   sudo pacman -Syu --needed \
+       base-devel cmake git \
+       bluez-libs dbus glfw \
+       qt6-base qt6-declarative
    ```
+   On Arch you can also install the community-maintained
+   [`sony-device-center`](https://aur.archlinux.org/packages/sony-device-center)
+   package from the AUR instead of building from this checkout.
 
 2. **Install submodules**:
    ```bash
@@ -114,7 +123,7 @@ that is the only way this table improves. `sonyctl -v info` output is ideal.
 3. **Configure and compile**:
    ```bash
    cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
-   cmake --build build --parallel
+   cmake --build build --parallel "$(nproc)"
    ```
 
 4. **Run tests**:
