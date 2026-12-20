@@ -123,6 +123,7 @@ TEST_CASE("IpcProtocol parses CLI command strings", "[core][ipc]") {
     SECTION("equalizer commands") {
         auto cmdGet = IpcProtocol::parseCommand("eq get");
         CHECK(cmdGet.type == IpcCommandType::EqGet);
+        CHECK(IpcProtocol::parseCommand("eq").type == IpcCommandType::EqGet);
 
         auto cmdPreset = IpcProtocol::parseCommand("eq preset bass-boost");
         CHECK(cmdPreset.type == IpcCommandType::EqPreset);
@@ -251,6 +252,11 @@ TEST_CASE("IpcProtocol execution through DeviceService", "[core][ipc]") {
         auto eqGetResp = IpcProtocol::execute(IpcProtocol::parseCommand("eq get"), service);
         CHECK(eqGetResp.success);
         CHECK(eqGetResp.data.find("Bass Boost") != std::string::npos);
+
+        // Commands without a value leave the equalizer alone
+        CHECK(IpcProtocol::execute(IpcProtocol::parseCommand("eq"), service).data == eqGetResp.data);
+        CHECK_FALSE(IpcProtocol::execute(IpcProtocol::parseCommand("eq custom"), service).success);
+        CHECK(service.snapshot()->equalizer.preset == 0x16);
 
         // EQ Custom
         auto eqCustResp = IpcProtocol::execute(IpcProtocol::parseCommand("eq custom 5 1 2 3 4 5"), service);
