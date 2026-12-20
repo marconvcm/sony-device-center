@@ -141,6 +141,26 @@ TEST_CASE("SonyDevice control methods and state updates", "[core][device]") {
         CHECK(snap2->noiseControl.mode == NoiseControlMode::Off);
     }
 
+    SECTION("ANC keeps the ambient level (#34)") {
+        // Sound Connect switches to NC/Off with the headset's ambient level in
+        // the frame; the headset ignores it outside Ambient and keeps its own.
+        dev.setAmbient(15, false);
+        dev.setAnc(true);
+        auto snap = dev.snapshot();
+        CHECK(snap->noiseControl.mode == NoiseControlMode::NoiseCancelling);
+        CHECK(snap->noiseControl.ambientLevel == 15);
+        std::vector<uint8_t> lastNc;
+        for (const auto& raw : transport->sentFrames()) {
+            auto f = FrameCodec::decode(raw);
+            if (f.type == DataType::DataMdr && !f.payload.empty() && f.payload[0] == 0x68) lastNc = f.payload;
+        }
+        REQUIRE(lastNc.size() >= 7);
+        CHECK(lastNc[4] == 0x00);   // NC
+        CHECK(lastNc[6] == 15);     // level unchanged, not 1
+        dev.setAnc(false);
+        CHECK(dev.snapshot()->noiseControl.ambientLevel == 15);
+    }
+
     SECTION("Ambient control") {
         dev.setAmbient(15, false);
         auto snap = dev.snapshot();
