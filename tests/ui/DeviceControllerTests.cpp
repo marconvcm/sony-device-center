@@ -143,7 +143,7 @@ private slots:
             int level = -1;
             for (const auto& bytes : transport->sentFrames()) {
                 const auto p = protocol::FrameCodec::decode(bytes).payload;
-                if (p.size() == 7 && p[0] == 0x68 && p[1] == 0x17) level = p[6];
+                if (p.size() == 9 && p[0] == 0x68 && p[1] == 0x19) level = p[6];
             }
             return level;
         };

@@ -49,7 +49,7 @@ struct DeviceCapabilities
     // Clear Bass layout (inquired type 0x00/0x01). Verified on the WH-1000XM6
     // via a Sound Connect btsnoop capture -- see issue #10.
     bool tenBandEqualizer = false;
-    // Model-specific GET layouts; XM6 retains the standard 0x17 SET path.
+    // Model-specific noise-control GET and SET layouts.
     NoiseControlLayout noiseControlLayout = NoiseControlLayout::Standard;
 
     bool dsee = false;
