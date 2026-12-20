@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include "sony/core/DeviceService.h"
+#include "sony/core/IpcProtocol.h"
 #include "sony/core/JsonProtocol.h"
 #include "sony/core/IpcServer.h"
 #include "sony/core/IpcClient.h"
@@ -100,6 +101,52 @@ TEST_CASE("Lifecycle reconnects a V2 device that leaves the init handshake unans
     CHECK(transport->attempts.size() == 2);
     REQUIRE(service.snapshot()->battery.main.has_value());
     CHECK(*service.snapshot()->battery.main == 85);
+TEST_CASE("Codec and firmware can be read without the polling loop", "[core][device]") {
+    // Replies captured from a WH-1000XM6 (fw 3.1.5) and a WH-1000XM5 (fw 2.5.1).
+    auto transport = std::make_shared<ReplyTransport>();
+    auto discovery = std::make_shared<FakeDeviceDiscovery>();
+    DeviceService service(transport, discovery);
+    const auto info = [&service] {
+        return IpcProtocol::execute(IpcProtocol::parseCommand("info"), service).data;
+    };
+    const auto read = [&service] {
+        service.activeDevice()->refreshCodec();
+        service.activeDevice()->refreshFirmware();
+    };
+    const DeviceAddress address("11:22:33:44:55:66");
+
+    SECTION("WH-1000XM6") {
+        transport->firmwareReply = {0x05, 0x02, 0x05, 0x33, 0x2e, 0x31, 0x2e, 0x35};
+        transport->codecReply = {0x13, 0x02, 0x10};
+        service.connect(address, "WH-1000XM6");
+        CHECK(info().find("Firmware: Unknown") != std::string::npos);
+        read();
+        CHECK(info().find("Firmware: 3.1.5\n") != std::string::npos);
+        CHECK(info().find("Codec: LDAC\n") != std::string::npos);
+    }
+    SECTION("WH-1000XM5") {
+        transport->firmwareReply = {0x05, 0x02, 0x05, 0x32, 0x2e, 0x35, 0x2e, 0x31};
+        transport->codecReply = {0x13, 0x02, 0x10};
+        service.connect(address, "WH-1000XM5");
+        read();
+        CHECK(info().find("Firmware: 2.5.1\n") != std::string::npos);
+        CHECK(info().find("Codec: LDAC\n") != std::string::npos);
+    }
+    SECTION("An unanswered firmware inquiry leaves the rest intact") {
+        transport->codecReply = {0x13, 0x02, 0x10};
+        service.connect(address, "WH-1000XM6");
+        CHECK_NOTHROW(read());
+        CHECK(service.isConnected());
+        CHECK(info().find("Firmware: Unknown\n") != std::string::npos);
+        CHECK(info().find("Codec: LDAC\n") != std::string::npos);
+        CHECK(info().find("Battery: 85%\n") != std::string::npos);
+    }
+    SECTION("A model without these capabilities is not asked") {
+        service.connect(address, "Some Unknown Device");
+        const auto sent = transport->sentFrames().size();
+        read();
+        CHECK(transport->sentFrames().size() == sent);
+    }
 }
 TEST_CASE("Lifecycle prefers connected candidates and honors explicit selection", "[core][recovery]") {
     auto transport = std::make_shared<ReplyTransport>();
