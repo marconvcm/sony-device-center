@@ -73,6 +73,7 @@ struct DeviceCapabilities
     AutoPowerOffChoices autoPowerOffChoices = AutoPowerOffChoices::Timer;
 
     bool firmwareInfo = false;
+    bool colorInfo = false; // answers 04 03 with its color code
     bool codecInfo = false;
 
     bool wearSensor = false;

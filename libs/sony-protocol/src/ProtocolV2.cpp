@@ -265,6 +265,20 @@ std::string ProtocolV2::getFirmwareVersion() {
     return "";
 }
 
+int ProtocolV2::getColorCode() {
+    // GET: 04 03 -> RET: 05 03 <series> <color>
+    auto resp = _session.sendAndAwaitResponse(
+        SonyFrame{ .type = DataType::DataMdr, .payload = {0x04, 0x03} },
+        0x05,
+        0x03,
+        std::chrono::milliseconds(1000)
+    );
+    if (resp.payload.size() >= 4) {
+        return resp.payload[3];
+    }
+    throw SonyException(SonyErrorCode::InvalidResponse, "Incomplete color response");
+}
+
 std::string ProtocolV2::getCodec() {
     // GET: 12 02 -> RET: 13 02 <codec>
     auto resp = _session.sendAndAwaitResponse(

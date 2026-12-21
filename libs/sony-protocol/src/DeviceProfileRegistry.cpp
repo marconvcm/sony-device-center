@@ -88,6 +88,7 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
                 // timer values are ignored by the headset (fw 2.5.1).
                 .autoPowerOffChoices = AutoPowerOffChoices::WearOrNever,
                 .firmwareInfo = true,
+                .colorInfo = true,
                 .codecInfo = true,
                 .wearSensor = true,
                 .multipoint = true
@@ -116,6 +117,7 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
                 .autoPowerOff = true,
                 .autoPowerOffChoices = AutoPowerOffChoices::WearOrNever,
                 .firmwareInfo = true,
+                .colorInfo = true,
                 .codecInfo = true,
                 .wearSensor = true,
                 .multipoint = true
