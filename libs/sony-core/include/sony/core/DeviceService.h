@@ -40,6 +40,7 @@ private:
     Now _now;
     bool _automatic{false};
     bool _wasConnected{false};
+    bool _lostLink{false}; // a headset was there, but there is no working link to it now
     bool _onlyTarget{false}; // the address was given at startup, not chosen in the app
     unsigned _retrySeconds{1};
     Clock::time_point _nextAttempt{}, _nextSettings{}, _nextBattery{}, _nextScan{};

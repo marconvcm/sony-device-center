@@ -39,7 +39,7 @@ std::vector<DiscoveredDevice> DeviceService::discoverDevices() {
 
 void DeviceService::connect(const transport::DeviceAddress& address, std::string_view name) {
     std::lock_guard lock(_mutex);
-    _target = address.str(); _onlyTarget = false; _automatic = true; _retrySeconds = 1;
+    _target = address.str(); _onlyTarget = false; _automatic = true; _lostLink = false; _retrySeconds = 1;
     try { _connect(address, name); }
     catch (const std::exception& ex) {
         _wasConnected = false;
@@ -59,7 +59,7 @@ void DeviceService::_connect(const transport::DeviceAddress& address, std::strin
     }
     _device->connect(address, name);
     if (!_device->isConnected()) throw SonyException(SonyErrorCode::Disconnected, "Bluetooth link closed during initialization");
-    _wasConnected = true; _connectionState = "connected"; _lastError.clear(); _retrySeconds = 1;
+    _wasConnected = true; _lostLink = false; _connectionState = "connected"; _lastError.clear(); _retrySeconds = 1;
     _nextSettings = _now() + std::chrono::seconds(5);
     _nextBattery = _now() + std::chrono::seconds(30);
     Logger::info(LogCategory::Device, "Connected to " + std::string(name));
@@ -99,7 +99,7 @@ protocol::DeviceStateSnapshot DeviceService::snapshot() const {
 
 void DeviceService::startAutoConnect(std::string address) {
     std::lock_guard lock(_mutex);
-    _target = std::move(address); _onlyTarget = !_target.empty(); _automatic = true; _retrySeconds = 1;
+    _target = std::move(address); _onlyTarget = !_target.empty(); _automatic = true; _lostLink = false; _retrySeconds = 1;
     _nextAttempt = _now(); _connectionState = "searching";
 }
 std::string DeviceService::connectionState() const {
@@ -153,6 +153,7 @@ void DeviceService::tick() {
     if (!_automatic) return;
     if (_wasConnected) {
         _wasConnected = false;
+        _lostLink = true;
         _device->disconnect();
         _lastError = "Bluetooth connection lost; reconnecting";
         _nextAttempt = _now(); _connectionState = "retrying";
@@ -162,16 +163,21 @@ void DeviceService::tick() {
     if (!due && _now() < _nextScan) return;
     _nextScan = _now() + std::chrono::seconds(2);
     try {
-        const auto candidates = _candidates();
+        auto candidates = _candidates();
         const bool added = _scan(candidates);
+        // After a lost link the headset is usually off. Calling it while it
+        // starts can leave it stuck until it is turned off and on again, so
+        // wait until it has connected to the computer by itself.
+        if (_lostLink) std::erase_if(candidates, [](const auto& d) { return !d.connected.value_or(true); });
         if (!due && !added) return;
         if (added) _retrySeconds = 1;
         _connectionState = "searching";
         for (const auto& candidate : candidates) {
+            if (candidate.connected.value_or(false)) _lostLink = true; // until it answers
             try { _connect(transport::DeviceAddress(candidate.address), candidate.name); return; }
             catch (const std::exception& ex) { _lastError = ex.what(); if (_device) _device->disconnect(); }
         }
-        if (candidates.empty()) _lastError = "No paired Sony device found";
+        if (candidates.empty()) _lastError = _lostLink ? "Waiting for the headset to connect to the computer" : "No paired Sony device found";
     } catch (const std::exception& ex) {
         if (!due) return;
         _lastError = ex.what();

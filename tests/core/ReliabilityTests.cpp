@@ -103,6 +103,31 @@ TEST_CASE("Lifecycle reconnects a V2 device that leaves the init handshake unans
     CHECK(*service.snapshot()->battery.main == 85);
 }
 
+TEST_CASE("Lifecycle does not call a headset that was turned off", "[core][recovery]") {
+    // Calling a WH-1000XM5 while it starts can leave it stuck.
+    auto now = DeviceService::Clock::time_point{};
+    auto transport = std::make_shared<ReplyTransport>();
+    auto discovery = std::make_shared<FakeDeviceDiscovery>();
+    const DeviceAddress address("11:22:33:44:55:66");
+    discovery->addDevice({"WH-1000XM5", address, true, true});
+    DeviceService service(transport, discovery, [&] { return now; });
+    service.startAutoConnect(); service.tick();
+    REQUIRE(service.isConnected());
+    discovery->clear(); discovery->addDevice({"WH-1000XM5", address, true, false});
+    transport->simulateDisconnect();
+    for (int i = 0; i < 60; ++i) { service.tick(); now += std::chrono::seconds(1); }
+    CHECK(transport->attempts.size() == 1);
+    CHECK(service.connectionState() == "retrying");
+    discovery->clear(); discovery->addDevice({"WH-1000XM5", address, true, true});
+    now += std::chrono::seconds(2); service.tick();
+    CHECK(service.isConnected());
+    // The user can still ask for it.
+    discovery->clear(); discovery->addDevice({"WH-1000XM5", address, true, false});
+    transport->simulateDisconnect(); service.tick();
+    REQUIRE_FALSE(service.isConnected());
+    service.connect(address, "WH-1000XM5");
+    CHECK(service.isConnected());
+}
 TEST_CASE("Codec and firmware can be read without the polling loop", "[core][device]") {
     // Replies captured from a WH-1000XM6 (fw 3.1.5) and a WH-1000XM5 (fw 2.5.1).
     auto transport = std::make_shared<ReplyTransport>();
