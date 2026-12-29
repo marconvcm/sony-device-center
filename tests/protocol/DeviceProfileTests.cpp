@@ -16,6 +16,14 @@ TEST_CASE("DeviceProfileRegistry: identifies model from advertised device names"
     REQUIRE(DeviceProfileRegistry::identifyModel("WH-1000XM5") == SonyModel::WH1000XM5);
     REQUIRE(DeviceProfileRegistry::identifyModel("Sony WH-1000XM5") == SonyModel::WH1000XM5);
 
+    REQUIRE(DeviceProfileRegistry::identifyModel("WH-XB900N") == SonyModel::WHXB900N);
+    REQUIRE(DeviceProfileRegistry::identifyModel("Sony WH-XB900N") == SonyModel::WHXB900N);
+    REQUIRE(DeviceProfileRegistry::identifyModel("LE_WH-XB900N") == SonyModel::WHXB900N);
+    REQUIRE(DeviceProfileRegistry::identifyModel("wh-xb900n") == SonyModel::WHXB900N);
+    REQUIRE(DeviceProfileRegistry::identifyModel("WHXB900N") == SonyModel::WHXB900N);
+    // The V2 XB910N must not be matched by a loose XB9 prefix.
+    REQUIRE(DeviceProfileRegistry::identifyModel("WH-XB910N") == SonyModel::Unknown);
+
     REQUIRE(DeviceProfileRegistry::identifyModel("WH-1000XM6") == SonyModel::WH1000XM6);
 
     REQUIRE(DeviceProfileRegistry::identifyModel("WF-1000XM4") == SonyModel::WF1000XM4);
@@ -86,6 +94,34 @@ TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known mode
         REQUIRE(profile->capabilities.adaptiveVolume == false);
         REQUIRE(profile->capabilities.wearSensor == true);
         REQUIRE(profile->capabilities.multipoint == true);
+    }
+
+    SECTION("WH-XB900N (V1)")
+    {
+        auto profile = DeviceProfileRegistry::getProfile(SonyModel::WHXB900N);
+        REQUIRE(profile.has_value());
+        REQUIRE(profile->model == SonyModel::WHXB900N);
+        REQUIRE(profile->protocol == SonyProtocolVersion::V1);
+        REQUIRE(profile->capabilities.battery == true);
+        REQUIRE(profile->capabilities.dualBattery == false);
+        REQUIRE(profile->capabilities.noiseCancelling == true);
+        REQUIRE(profile->capabilities.ambientSound == true);
+        REQUIRE(profile->capabilities.focusOnVoice == true);
+        REQUIRE(profile->capabilities.equalizer == true);
+        REQUIRE(profile->capabilities.clearBass == true);
+        REQUIRE(profile->capabilities.tenBandEqualizer == false);
+        REQUIRE(profile->capabilities.dsee == true);
+        REQUIRE(profile->capabilities.speakToChat == false);
+        REQUIRE(profile->capabilities.adaptiveVolume == false);
+        REQUIRE(profile->capabilities.autoPowerOff == true);
+        REQUIRE(profile->capabilities.firmwareInfo == true);
+        REQUIRE(profile->capabilities.codecInfo == true);
+        REQUIRE(profile->capabilities.wearSensor == false);
+        REQUIRE(profile->capabilities.multipoint == true);
+        // No wearing sensor, so the wear index (5) is not offered; idle
+        // timers (0-4) follow the V1 table.
+        REQUIRE(autoPowerOffIndexSupported(profile->capabilities, 0));
+        REQUIRE(autoPowerOffIndexSupported(profile->capabilities, 4));
     }
 
     SECTION("WH-1000XM5 (V2)")
@@ -167,6 +203,7 @@ TEST_CASE("DeviceProfileRegistry: string conversions", "[protocol][profile]")
 {
     REQUIRE(to_string(SonyModel::WH1000XM4) == "WH-1000XM4");
     REQUIRE(to_string(SonyModel::WH1000XM5) == "WH-1000XM5");
+    REQUIRE(to_string(SonyModel::WHXB900N) == "WH-XB900N");
     REQUIRE(to_string(SonyModel::WHCH720N) == "WH-CH720N");
     REQUIRE(to_string(SonyModel::Unknown) == "Unknown");
 

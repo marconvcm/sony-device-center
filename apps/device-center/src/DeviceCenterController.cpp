@@ -140,6 +140,8 @@ QString DeviceCenterController::heroImagePath() const {
         return "resources/devices/wh-1000xm4.png";
     } else if (lower.contains("xm3")) {
         return "resources/devices/wh-1000xm3.png";
+    } else if (lower.contains("xb900")) {
+        return "resources/devices/wh-xb900n.png";
     } else if (lower.contains("ch720")) {
         return "resources/devices/wh-ch720n.png";
     } else if (lower.contains("linkbuds")) {

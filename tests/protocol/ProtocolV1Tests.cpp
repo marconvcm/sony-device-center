@@ -199,6 +199,29 @@ TEST_CASE("ProtocolV1: sets noise control with V1 packet layout", "[protocol][v1
     }
 }
 
+TEST_CASE("ProtocolV1: WH-XB900N noise cancelling uses single mode, not dual", "[protocol][v1][xb900n]")
+{
+    // Captured on WH-XB900N hardware (fw 4.5.2): its native NC readback is
+    // 67 02 01 00 01 01 00 00 (dualSingle 0x01 = single). The XM3/XM4 dual
+    // value 0x02 in a SET was ACKed but read back as Off, while ambient
+    // (dualSingle 0x00) worked unchanged.
+    ReplyingFakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+    fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 0 } });
+    ProtocolV1 v1(session, true);
+
+    v1.setNoiseControl({ .mode = NoiseControlMode::NoiseCancelling, .ambientLevel = 7, .focusOnVoice = false });
+    auto sent = FrameCodec::decode(fake.lastSentFrame());
+    REQUIRE(sent.payload == std::vector<uint8_t>{0x68, 0x02, 0x11, 0x01, 0x01, 0x01, 0x00, 0});
+
+    // Ambient and Off keep the shared V1 bytes.
+    fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 1 } });
+    v1.setNoiseControl({ .mode = NoiseControlMode::Ambient, .ambientLevel = 7, .focusOnVoice = false });
+    sent = FrameCodec::decode(fake.lastSentFrame());
+    REQUIRE(sent.payload == std::vector<uint8_t>{0x68, 0x02, 0x11, 0x01, 0x00, 0x01, 0x00, 7});
+}
+
 TEST_CASE("ProtocolV1: reads the equalizer behind inquired type 0x01", "[protocol][v1]")
 {
     FakeTransport fake;

@@ -138,7 +138,8 @@ protocol::DeviceEventDispatcher& SonyDevice::events() noexcept {
 void SonyDevice::_setupSession() {
     _session = std::make_unique<protocol::SonyProtocolSession>(_transport.get());
     if (_version == SonyProtocolVersion::V1) {
-        _protocol = std::make_unique<protocol::ProtocolV1>(*_session);
+        _protocol = std::make_unique<protocol::ProtocolV1>(
+            *_session, _profile.model == protocol::SonyModel::WHXB900N);
     } else {
         _protocol = std::make_unique<protocol::ProtocolV2>(*_session, _capabilities.tenBandEqualizer,
                                                            _capabilities.noiseControlLayout,
@@ -286,9 +287,19 @@ void SonyDevice::setAmbient(int level, bool focusOnVoice) {
 
 void SonyDevice::_requireEqualizerCodec() {
     // XM3 ACKs EQ writes over LDAC but does not apply them; SBC is verified.
-    if (_profile.model == protocol::SonyModel::WH1000XM3 && _protocol->getCodec() != "SBC")
+    if (_profile.model != protocol::SonyModel::WH1000XM3 &&
+        _profile.model != protocol::SonyModel::WHXB900N)
+        return;
+    const auto codec = _protocol->getCodec();
+    if (_profile.model == protocol::SonyModel::WH1000XM3 && codec != "SBC")
         throw SonyException(SonyErrorCode::Unsupported,
             "WH-1000XM3 equalizer requires SBC. Select the SBC Bluetooth audio profile and retry.");
+    // XB900N (fw 4.5.2): same snap-back over aptX as the XM3 over LDAC --
+    // a Bass Boost preset write under aptX was ACKed but read back Off, so
+    // EQ writes are SBC-only on this model too.
+    if (_profile.model == protocol::SonyModel::WHXB900N && codec != "SBC")
+        throw SonyException(SonyErrorCode::Unsupported,
+            "WH-XB900N equalizer requires SBC. Select the SBC Bluetooth audio profile and retry.");
 }
 
 void SonyDevice::setEqualizerPreset(int preset) {
@@ -333,8 +344,10 @@ void SonyDevice::setDsee(bool enabled) {
 
 void SonyDevice::setAutoPowerOff(int index) {
     if (!_protocol) return;
-    if (_profile.model == protocol::SonyModel::WH1000XM3 && index == 5)
-        throw SonyException(SonyErrorCode::Unsupported, "WH-1000XM3 has no wearing sensor; select an idle timer instead.");
+    if ((_profile.model == protocol::SonyModel::WH1000XM3 ||
+         _profile.model == protocol::SonyModel::WHXB900N) && index == 5)
+        throw SonyException(SonyErrorCode::Unsupported,
+            std::string(to_string(_profile.model)) + " has no wearing sensor; select an idle timer instead.");
     if (!protocol::autoPowerOffIndexSupported(_capabilities, index))
         throw SonyException(SonyErrorCode::Unsupported,
                             "Auto power off value " + std::to_string(index) + " is not supported by this device" +

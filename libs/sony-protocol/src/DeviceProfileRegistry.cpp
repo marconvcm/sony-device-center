@@ -67,6 +67,33 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
                 .multipoint = true
             }
         },
+        // WH-XB900N (V1 protocol, 2019 EXTRA BASS over-ear). Sony's feature
+        // list matches the XM3 generation: ANC/Ambient with Voice Focus,
+        // 5-band EQ + Clear Bass, DSEE, auto power off timers, multipoint.
+        // No Speak-to-Chat, Adaptive Volume, or wearing sensor. Hardware
+        // verification status lives in README/docs/device-matrix.md.
+        DeviceProfile{
+            .model = SonyModel::WHXB900N,
+            .protocol = SonyProtocolVersion::V1,
+            .capabilities = DeviceCapabilities{
+                .battery = true,
+                .dualBattery = false,
+                .noiseCancelling = true,
+                .ambientSound = true,
+                .focusOnVoice = true,
+                .equalizer = true,
+                .clearBass = true,
+                .tenBandEqualizer = false,
+                .dsee = true,
+                .speakToChat = false,
+                .adaptiveVolume = false,
+                .autoPowerOff = true,
+                .firmwareInfo = true,
+                .codecInfo = true,
+                .wearSensor = false,
+                .multipoint = true
+            }
+        },
         // WH-1000XM5 (V2 protocol, Full capability set)
         DeviceProfile{
             .model = SonyModel::WH1000XM5,
@@ -285,6 +312,9 @@ SonyModel DeviceProfileRegistry::identifyModel(std::string_view deviceName) noex
     }
     if (upper.find("WH-1000XM6") != std::string::npos || upper.find("WH1000XM6") != std::string::npos) {
         return SonyModel::WH1000XM6;
+    }
+    if (upper.find("WH-XB900N") != std::string::npos || upper.find("WHXB900N") != std::string::npos) {
+        return SonyModel::WHXB900N;
     }
     if (upper.find("WF-1000XM4") != std::string::npos || upper.find("WF1000XM4") != std::string::npos) {
         return SonyModel::WF1000XM4;

@@ -61,7 +61,8 @@ real hardware.
 | WF-1000XM5, WF-1000XM4 | V2 | 🟡 Untested | TWS battery reporting unverified |
 | WH-CH720N, ULT WEAR, LinkBuds S, WF-C700N | V2 | 🟡 Untested | |
 | WH-XB910N, WH-CH520 | V2 | 🟡 Untested | |
-| WH-XB900N, MDR-XB950BT, WI-1000X, WH-1000XM2 | V1 | 🟡 Untested | The V1 path is far less exercised than V2 |
+| **WH-XB900N** | V1 | ✅ Verified | Community report (firmware 4.5.2, Windows): battery, ANC (single-mode layout), Ambient Level 10, EQ readback, DSEE HX toggle/readback, firmware, codec (aptX negotiated on Windows). EQ writes require SBC — under aptX a preset write ACKs but reads back Off, the same snap-back as XM3 over LDAC. Auto power-off and Voice Focus use the shared XM3 V1 opcodes and were not separately read-back verified via the CLI. |
+| MDR-XB950BT, WI-1000X, WH-1000XM2 | V1 | 🟡 Untested | The V1 path is far less exercised than V2 |
 
 **State and connection handling:** the Qt app now uses structured snapshots,
 updates from supported device notifications, and periodic refreshes. It shows
