@@ -30,7 +30,8 @@ Json JsonProtocol::snapshot(IDeviceService& service) {
         {"capabilities", {{"anc", c.noiseCancelling}, {"ambient", c.ambientSound}, {"focusOnVoice", c.focusOnVoice},
             {"equalizer", c.equalizer}, {"clearBass", c.clearBass}, {"tenBandEqualizer", c.tenBandEqualizer},
             {"dsee", c.dsee}, {"battery", c.battery}, {"wearSensor", c.wearSensor},
-            {"dseeName", dev && dev->profile().model == protocol::SonyModel::WH1000XM3 ? "DSEE HX" : "DSEE Extreme"},
+            {"dseeName", dev && (dev->profile().model == protocol::SonyModel::WH1000XM3 ||
+                                 dev->profile().model == protocol::SonyModel::WHXB900N) ? "DSEE HX" : "DSEE Extreme"},
             {"speakToChat", c.speakToChat}, {"adaptiveVolume", c.adaptiveVolume}, {"autoPowerOff", c.autoPowerOff},
             {"autoPowerOffChoices", c.autoPowerOffChoices == protocol::AutoPowerOffChoices::WearOrNever ? "wearOrNever" : "timer"}}},
         {"features", features},

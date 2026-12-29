@@ -12,7 +12,9 @@ namespace sony::protocol {
 // 0x10/0x11 instead.
 class ProtocolV1 : public IProtocol {
 public:
-    explicit ProtocolV1(SonyProtocolSession& session);
+    // singleNoiseCancelling selects dualSingle 0x01 (single) instead of
+    // 0x02 (dual) for noise cancelling SETs; the WH-XB900N requires it.
+    explicit ProtocolV1(SonyProtocolSession& session, bool singleNoiseCancelling = false);
     ~ProtocolV1() override = default;
 
     [[nodiscard]] ProtocolGeneration generation() const noexcept override {
@@ -51,6 +53,7 @@ public:
 
 private:
     SonyProtocolSession& _session;
+    bool _singleNoiseCancelling;
 };
 
 } // namespace sony::protocol

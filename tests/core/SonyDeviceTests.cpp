@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include "sony/core/SonyDevice.h"
+#include "sony/core/DeviceService.h"
+#include "sony/core/JsonProtocol.h"
 #include "sony/protocol/FrameCodec.h"
 #include "sony/transport/FakeTransport.h"
 #include "sony/transport/SonyError.h"
@@ -124,6 +126,93 @@ TEST_CASE("WH-1000XM3 EQ writes require SBC and leave state unchanged on rejecti
         CHECK(dev.state().equalizer.clearBass == -1);
         CHECK(dev.state().equalizer.bands == std::vector<int>{-1, 0, 0, 0, 0});
     }
+}
+
+TEST_CASE("WH-XB900N EQ writes require SBC and leave state unchanged on rejection", "[core][device][regression]") {
+    auto transport = std::make_shared<AutoAckFakeTransport>();
+    SonyDevice dev(transport);
+    dev.connect("11:22:33:44:55:66", "WH-XB900N");
+    REQUIRE(dev.profile().model == SonyModel::WHXB900N);
+    REQUIRE(dev.protocolVersion() == SonyProtocolVersion::V1);
+    const auto before = dev.state().equalizer;
+
+    SECTION("LDAC rejects both preset and custom writes before sending EQ") {
+        transport->codec = 0x10;
+        const auto start = transport->sentFrames().size();
+        const std::string error = "WH-XB900N equalizer requires SBC. Select the SBC Bluetooth audio profile and retry.";
+        REQUIRE_THROWS_WITH(dev.setEqualizerPreset(0xa0), error);
+        REQUIRE_THROWS_WITH(dev.setEqualizerCustom(-1, {-1, 0, 0, 0, 0}), error);
+        CHECK(dev.state().equalizer.preset == before.preset);
+        CHECK(dev.state().equalizer.clearBass == before.clearBass);
+        CHECK(dev.state().equalizer.bands == before.bands);
+        const auto frames = transport->sentFrames();
+        for (size_t i = start; i < frames.size(); ++i) {
+            const auto frame = FrameCodec::decode(frames[i]);
+            if (frame.type == DataType::DataMdr && !frame.payload.empty()) CHECK(frame.payload[0] != 0x58);
+        }
+    }
+    SECTION("SBC accepts preset and custom writes") {
+        REQUIRE_NOTHROW(dev.setEqualizerPreset(0xa0));
+        REQUIRE_NOTHROW(dev.setEqualizerCustom(-1, {-1, 0, 0, 0, 0}));
+        CHECK(dev.state().equalizer.preset == 0xa0);
+        CHECK(dev.state().equalizer.clearBass == -1);
+        CHECK(dev.state().equalizer.bands == std::vector<int>{-1, 0, 0, 0, 0});
+    }
+    SECTION("aptX rejects writes (hardware fw 4.5.2: preset ACKed but read back Off)") {
+        transport->codec = 0x20; // aptX, as negotiated by Windows
+        const auto start = transport->sentFrames().size();
+        const std::string error = "WH-XB900N equalizer requires SBC. Select the SBC Bluetooth audio profile and retry.";
+        REQUIRE_THROWS_WITH(dev.setEqualizerPreset(0x16), error);
+        REQUIRE_THROWS_WITH(dev.setEqualizerCustom(5, {1, 2, 3, 4, 5}), error);
+        CHECK(dev.state().equalizer.preset == before.preset);
+        const auto frames = transport->sentFrames();
+        for (size_t i = start; i < frames.size(); ++i) {
+            const auto frame = FrameCodec::decode(frames[i]);
+            if (frame.type == DataType::DataMdr && !frame.payload.empty()) CHECK(frame.payload[0] != 0x58);
+        }
+    }
+}
+
+TEST_CASE("WH-XB900N noise cancelling uses single mode on the wire", "[core][device][xb900n]") {
+    // The XB900N rejects the XM3/XM4 dual-NC byte (0x02): a SET with it
+    // read back as Off on hardware, while its native NC state is single
+    // (0x01). SonyDevice must select the single layout for this model.
+    auto transport = std::make_shared<AutoAckFakeTransport>();
+    SonyDevice dev(transport);
+    dev.connect("11:22:33:44:55:66", "WH-XB900N");
+
+    dev.setAnc(true);
+    bool sawNcSet = false;
+    for (const auto& raw : transport->sentFrames()) {
+        const auto frame = FrameCodec::decode(raw);
+        if (frame.type == DataType::DataMdr && !frame.payload.empty() && frame.payload[0] == 0x68) {
+            REQUIRE(frame.payload == std::vector<uint8_t>{0x68, 0x02, 0x11, 0x01, 0x01, 0x01, 0x00, 0x00});
+            sawNcSet = true;
+        }
+    }
+    REQUIRE(sawNcSet);
+}
+
+TEST_CASE("WH-XB900N has no wear-sensor auto power off and labels DSEE HX", "[core][device]") {
+    auto transport = std::make_shared<AutoAckFakeTransport>();
+    DeviceService service(transport);
+    service.connect(DeviceAddress("11:22:33:44:55:66"), "WH-XB900N");
+    auto* dev = service.activeDevice();
+    REQUIRE(dev != nullptr);
+    REQUIRE(dev->profile().model == SonyModel::WHXB900N);
+
+    // Index 5 is the wearing-sensor shutdown on V1; the XB900N has no
+    // wearing sensor, so only idle timers are offered (as on the XM3).
+    REQUIRE_THROWS_WITH(dev->setAutoPowerOff(5),
+                        "WH-XB900N has no wearing sensor; select an idle timer instead.");
+    REQUIRE_NOTHROW(dev->setAutoPowerOff(3));
+
+    // The XB900N's DSEE is the V1 DSEE HX generation, not DSEE Extreme.
+    const auto snapshot = JsonProtocol::snapshot(service);
+    CHECK(snapshot["capabilities"]["dseeName"] == "DSEE HX");
+    CHECK(snapshot["capabilities"]["speakToChat"] == false);
+    CHECK(snapshot["capabilities"]["wearSensor"] == false);
+    CHECK(snapshot["protocol"] == "V1");
 }
 
 TEST_CASE("SonyDevice lifecycle and profile identification", "[core][device]") {

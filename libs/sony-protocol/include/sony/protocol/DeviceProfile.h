@@ -28,7 +28,8 @@ enum class SonyModel
 
     WHCH720N,
     ULTWear,
-    LinkBudsS
+    LinkBudsS,
+    WHXB900N
 };
 
 enum class NoiseControlLayout : uint8_t { Standard = 0x17, Wf1000Xm4 = 0x15, Wh1000Xm6 = 0x19 };
@@ -104,6 +105,7 @@ struct DeviceProfile
         case SonyModel::WHCH720N:  return "WH-CH720N";
         case SonyModel::ULTWear:    return "ULT WEAR";
         case SonyModel::LinkBudsS:  return "LinkBuds S";
+        case SonyModel::WHXB900N:   return "WH-XB900N";
         case SonyModel::Unknown:   return "Unknown";
     }
     return "Unknown";

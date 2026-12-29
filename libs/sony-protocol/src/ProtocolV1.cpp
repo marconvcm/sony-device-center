@@ -35,6 +35,7 @@ constexpr uint8_t kEffectOff = 0x00;
 constexpr uint8_t kEffectAdjustmentCompletion = 0x11;
 constexpr uint8_t kLevelAdjustment = 0x01;
 constexpr uint8_t kDualSingleOff = 0x00;   // ambient sound passthrough
+constexpr uint8_t kDualSingleSingle = 0x01; // noise cancelling (WH-XB900N)
 constexpr uint8_t kDualSingleDual = 0x02;  // noise cancelling
 
 constexpr auto kTimeout = std::chrono::milliseconds(1000);
@@ -46,8 +47,8 @@ constexpr uint8_t kAutoPowerOffCodes[][2] = {
 
 } // namespace
 
-ProtocolV1::ProtocolV1(SonyProtocolSession& session)
-    : _session(session) {}
+ProtocolV1::ProtocolV1(SonyProtocolSession& session, bool singleNoiseCancelling)
+    : _session(session), _singleNoiseCancelling(singleNoiseCancelling) {}
 
 void ProtocolV1::initDevice() {
     // XM3 acknowledges GETs without answering until protocol discovery completes.
@@ -161,6 +162,8 @@ void ProtocolV1::setNoiseControl(const NoiseControlState& state) {
     // Noise cancelling is dual NC with the level at 0; ambient sound is
     // dual/single OFF with the level in the last byte. This is what the legacy
     // client has always sent and what the headset echoes back on GET.
+    // Exception: WH-XB900N hardware (fw 4.5.2) ACKs the dual byte but reads
+    // back Off; its native NC state is single (0x01), so it is sent single.
     const bool off = state.mode == NoiseControlMode::Off;
     const bool ambient = state.mode == NoiseControlMode::Ambient;
     const uint8_t level = ambient ? static_cast<uint8_t>(std::clamp(state.ambientLevel, 1, 20)) : 0;
@@ -170,7 +173,8 @@ void ProtocolV1::setNoiseControl(const NoiseControlState& state) {
         kNcAsmInquired,
         off ? kEffectOff : kEffectAdjustmentCompletion,
         kLevelAdjustment,
-        (ambient || off) ? kDualSingleOff : kDualSingleDual,
+        (ambient || off) ? kDualSingleOff
+                         : (_singleNoiseCancelling ? kDualSingleSingle : kDualSingleDual),
         kLevelAdjustment,
         static_cast<uint8_t>(state.focusOnVoice ? 1 : 0),
         level
