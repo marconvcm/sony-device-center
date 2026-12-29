@@ -103,6 +103,17 @@ void LinuxBluetoothConnector::connect(const std::string &addrStr)
     }
     addr.rc_channel = channel;
 
+    // Bind to the adapter the headphones are connected to.
+    struct sockaddr_rc local{};
+    local.rc_family = AF_BLUETOOTH;
+    local.rc_bdaddr = adapter_for_device(&addr.rc_bdaddr);
+    const bdaddr_t any{};
+    if (bacmp(&local.rc_bdaddr, &any) != 0 &&
+        ::bind(this->_socket, (struct sockaddr *)&local, sizeof(local)) < 0)
+    {
+      throw RecoverableException("Couldn't bind to the Bluetooth adapter", true);
+    }
+
     // connect to server
     status = ::connect(this->_socket, (struct sockaddr *)&addr, sizeof(addr));
 

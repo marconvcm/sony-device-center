@@ -1,6 +1,9 @@
 #include "DBusHelper.h"
 #include "../Exceptions.h"
 #include <cstring>
+#include <sys/ioctl.h>
+#include <bluetooth/hci.h>
+#include <bluetooth/hci_lib.h>
 #include <bluetooth/sdp.h>
 #include <bluetooth/sdp_lib.h>
 
@@ -335,6 +338,36 @@ bool dbus_get_property_bool(DBusConnection *const connection, const char *device
     return ret;
 }
 
+static bool adapter_has_link(int adapter_id, const bdaddr_t &device)
+{
+  // The kernel writes the connection's details right behind the request.
+  alignas(hci_conn_info_req) char buffer[sizeof(hci_conn_info_req) + sizeof(hci_conn_info)] = {};
+  auto *request = reinterpret_cast<hci_conn_info_req *>(buffer);
+  request->bdaddr = device;
+  request->type = ACL_LINK;
+
+  const int adapter = hci_open_dev(adapter_id);
+  if (adapter < 0) return false;
+
+  // Fails when this adapter has no connection to the device.
+  const bool linked = ioctl(adapter, HCIGETCONNINFO, request) == 0;
+  hci_close_dev(adapter);
+  return linked;
+}
+
+bdaddr_t adapter_for_device(const bdaddr_t *device)
+{
+  // Called for each adapter until it returns non-zero.
+  const auto matches = [](int, int adapter_id, long device) -> int {
+    return adapter_has_link(adapter_id, *reinterpret_cast<const bdaddr_t *>(device));
+  };
+  const int adapter_id = hci_for_each_dev(HCI_UP, matches, reinterpret_cast<long>(device));
+
+  bdaddr_t address{}; // BDADDR_ANY
+  if (adapter_id >= 0) hci_devba(adapter_id, &address);
+  return address;
+}
+
 uint8_t sdp_getServiceChannel(const char *dev_addr, uint8_t *uuid128)
 {
   int status;
@@ -346,8 +379,8 @@ uint8_t sdp_getServiceChannel(const char *dev_addr, uint8_t *uuid128)
   uint8_t port = 0;
   str2ba(dev_addr, &target);
   /* connect to the SDP server running on the remote machine */
-  const bdaddr_t bdaddr_any = {{0, 0, 0, 0, 0, 0}};
-  session = sdp_connect(&bdaddr_any, &target, SDP_RETRY_IF_BUSY);
+  const bdaddr_t adapter = adapter_for_device(&target);
+  session = sdp_connect(&adapter, &target, SDP_RETRY_IF_BUSY);
   if (!session) {
     throw RecoverableException("Error: could not connect to bluetooth spd server", true);
 }

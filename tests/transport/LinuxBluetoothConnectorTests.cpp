@@ -2,6 +2,7 @@
 // setup only; send/recv/close exercise real Unix sockets and the default SIGPIPE.
 #include "linux/LinuxBluetoothConnector.h"
 #include "linux/DBusHelper.h"
+#include <bluetooth/rfcomm.h>
 #include <sys/socket.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -10,7 +11,8 @@
 
 namespace {
 int controlFd = -1, peerFd = -1;
-bool failConnect = false, failOptions = false, failSdp = false;
+bool failConnect = false, failOptions = false, failSdp = false, failBind = false;
+bdaddr_t adapter{}, boundTo{};
 uint8_t channel = 1;
 void check(bool ok) { if (!ok) throw std::runtime_error("Linux socket regression failed"); }
 void expectFailure(LinuxBluetoothConnector& connector) {
@@ -29,6 +31,11 @@ extern "C" int __wrap_socket(int, int type, int) {
     controlFd = pair[0]; peerFd = pair[1];
     return controlFd;
 }
+extern "C" int __wrap_bind(int, const sockaddr* address, socklen_t) {
+    if (failBind) { errno = EADDRNOTAVAIL; return -1; }
+    boundTo = reinterpret_cast<const sockaddr_rc*>(address)->rc_bdaddr;
+    return 0;
+}
 extern "C" int __wrap_connect(int, const sockaddr*, socklen_t) {
     if (failConnect) { errno = ECONNREFUSED; return -1; }
     return 0;
@@ -40,6 +47,7 @@ extern "C" int __wrap_setsockopt(int fd, int level, int name, const void* value,
     if (level == SOL_SOCKET) return __real_setsockopt(fd, level, name, value, size);
     return 0;
 }
+bdaddr_t adapter_for_device(const bdaddr_t*) { return adapter; }
 uint8_t sdp_getServiceChannel(const char*, uint8_t*) {
     if (failSdp) throw RecoverableException("SDP unavailable", true);
     return channel;
@@ -63,6 +71,18 @@ int main() {
     failOptions = true;
     expectFailure(connector);
     failOptions = false;
+
+    // Without a known adapter the socket is not bound, so a failing bind goes unnoticed.
+    failBind = true;
+    connector.connect("11:22:33:44:55:66");
+    close(peerFd);
+    str2ba("AA:AA:AA:AA:AA:01", &adapter);
+    expectFailure(connector);
+    failBind = false;
+    connector.connect("11:22:33:44:55:66");
+    check(bacmp(&boundTo, &adapter) == 0);
+    close(peerFd);
+    adapter = {};
 
     connector.connect("11:22:33:44:55:66");
     int oldPeer = peerFd;
