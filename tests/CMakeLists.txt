@@ -113,8 +113,22 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             "${SONYBRIDGE_CLIENT_DIR}" ${NATIVE_DBUS_INCLUDE_DIRS})
         target_link_libraries(sony-linux-socket-tests PRIVATE ${NATIVE_BLUETOOTH_LIB})
         target_link_options(sony-linux-socket-tests PRIVATE
-            "-Wl,--wrap=socket,--wrap=connect,--wrap=setsockopt")
+            "-Wl,--wrap=socket,--wrap=bind,--wrap=connect,--wrap=setsockopt")
         add_test(NAME LinuxBluetoothSocketSafety COMMAND sony-linux-socket-tests)
         set_tests_properties(LinuxBluetoothSocketSafety PROPERTIES TIMEOUT 10)
+
+        add_executable(sony-linux-adapter-tests
+            transport/LinuxAdapterSelectionTests.cpp
+            "${SONYBRIDGE_CLIENT_DIR}/linux/DBusHelper.cpp")
+        target_compile_features(sony-linux-adapter-tests PRIVATE cxx_std_20)
+        target_include_directories(sony-linux-adapter-tests PRIVATE
+            "${SONYBRIDGE_CLIENT_DIR}" ${NATIVE_DBUS_INCLUDE_DIRS})
+        target_link_libraries(sony-linux-adapter-tests PRIVATE
+            ${NATIVE_BLUETOOTH_LIB} ${NATIVE_DBUS_LINK_LIBRARIES})
+        target_link_options(sony-linux-adapter-tests PRIVATE
+            "-Wl,--wrap=hci_for_each_dev,--wrap=hci_open_dev,--wrap=hci_close_dev"
+            "-Wl,--wrap=hci_devba,--wrap=ioctl,--wrap=sdp_connect")
+        add_test(NAME LinuxBluetoothAdapterSelection COMMAND sony-linux-adapter-tests)
+        set_tests_properties(LinuxBluetoothAdapterSelection PROPERTIES TIMEOUT 10)
     endif()
 endif()
