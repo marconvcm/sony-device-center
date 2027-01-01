@@ -18,7 +18,8 @@ public:
     // splitBattery is false for over-ear models, which have no L/R/case records.
     explicit ProtocolV2(SonyProtocolSession& session, bool tenBandEqualizer = false,
                         NoiseControlLayout noiseControlLayout = NoiseControlLayout::Standard,
-                        bool detailedBattery = false, bool splitBattery = true);
+                        bool detailedBattery = false, bool splitBattery = true,
+                        uint8_t dseeInquiredType = 0x01);
     ~ProtocolV2() override = default;
 
     [[nodiscard]] ProtocolGeneration generation() const noexcept override {
@@ -59,6 +60,7 @@ private:
     NoiseControlLayout _noiseControlLayout;
     bool _detailedBattery;
     bool _splitBattery;
+    uint8_t _dseeInquiredType;
     SonyFrame _queryNoiseControl();
 };
 

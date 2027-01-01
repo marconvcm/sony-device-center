@@ -124,7 +124,9 @@ int DeviceCenterController::autoPowerOff() const { return _autoPowerOff; }
 
 QString DeviceCenterController::heroImagePath() const {
     QString lower = _deviceName.toLower();
-    if (lower.contains("wf") && lower.contains("xm6")) {
+    if (lower.contains("xb910n")) {
+        return "resources/devices/wh-xb910n.png";
+    } else if (lower.contains("wf") && lower.contains("xm6")) {
         return "resources/devices/wf-1000xm6.png";
     } else if (lower.contains("wf") && lower.contains("xm5")) {
         return "resources/devices/wf-1000xm5.png";
