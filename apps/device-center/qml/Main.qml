@@ -987,7 +987,7 @@ ApplicationWindow {
                                         id: auraRing
                                         required property int index
                                         readonly property bool inward: controller.noiseControlMode === "cancelling"
-                                        readonly property bool live: controller.noiseControlMode !== "off"
+                                        readonly property bool live: controller.connected && controller.noiseControlMode !== "off"
 
                                         anchors.centerIn: parent
                                         z: -1
@@ -1038,7 +1038,8 @@ ApplicationWindow {
                                     anchors.fill: parent
                                     fillMode: Image.PreserveAspectFit
                                     source: "../" + controller.heroImagePath
-                                    opacity: controller.connected ? 1.0 : 0.35
+                                    // Which headset will answer is not known while searching.
+                                    opacity: controller.searching ? 0.0 : controller.connected ? 1.0 : 0.35
                                     scale: heroHover.hovered ? 1.06 : 1.0
 
                                     Behavior on scale { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
@@ -1046,13 +1047,61 @@ ApplicationWindow {
 
                                     HoverHandler { id: heroHover }
                                 }
+
+                                Glyph {
+                                    anchors.centerIn: parent
+                                    path: window.icons.bluetooth
+                                    size: 72
+                                    color: window.txtFaint
+                                    opacity: controller.searching ? 1 : 0
+                                    Behavior on opacity { NumberAnimation { duration: window.tSlow } }
+                                }
+
+                                // Spins until a headset is connected.
+                                Shape {
+                                    id: searchSpinner
+                                    anchors.centerIn: parent
+                                    width: 300; height: 300
+                                    opacity: controller.searching ? 1 : 0
+                                    visible: opacity > 0
+                                    Behavior on opacity { NumberAnimation { duration: window.tSlow } }
+
+                                    ShapePath {
+                                        strokeColor: window.line
+                                        strokeWidth: 3
+                                        fillColor: "transparent"
+                                        PathAngleArc {
+                                            centerX: 150; centerY: 150
+                                            radiusX: 148; radiusY: 148
+                                            startAngle: 0; sweepAngle: 360
+                                        }
+                                    }
+                                    ShapePath {
+                                        strokeColor: window.accentSoft
+                                        strokeWidth: 3
+                                        fillColor: "transparent"
+                                        capStyle: ShapePath.RoundCap
+                                        PathAngleArc {
+                                            centerX: 150; centerY: 150
+                                            radiusX: 148; radiusY: 148
+                                            startAngle: -90; sweepAngle: 80
+                                        }
+                                    }
+                                    RotationAnimation on rotation {
+                                        running: searchSpinner.visible
+                                        loops: Animation.Infinite
+                                        from: 0; to: 360
+                                        duration: 1200
+                                    }
+                                }
                             }
 
                             Text {
                                 textFormat: Text.PlainText
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.topMargin: 10
-                                text: controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "Noise Cancelling"
+                                text: controller.searching ? "Looking for your headphones…" : !controller.connected ? "Not connected"
+                                    : controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "Noise Cancelling"
                                     : controller.noiseControlMode === "ambient" ? "Ambient Sound"
                                     : "Processing Off"
                                 color: window.txt
@@ -1065,7 +1114,8 @@ ApplicationWindow {
                                 textFormat: Text.PlainText
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.topMargin: 2
-                                text: controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "The outside world is sealed out"
+                                text: controller.searching ? "Make sure they are turned on and paired" : !controller.connected ? "Choose your headphones in Device Switcher"
+                                    : controller.noiseControlMode === "unknown" ? "Unknown" : controller.noiseControlMode === "cancelling" ? "The outside world is sealed out"
                                     : controller.noiseControlMode === "ambient" ? "Level " + controller.ambientLevel + " · hearing your surroundings"
                                     : "Straight signal, no processing"
                                 color: window.txtFaint
@@ -1077,6 +1127,9 @@ ApplicationWindow {
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.topMargin: 30
                                 spacing: 11
+                                enabled: controller.connected
+                                opacity: controller.connected ? 1.0 : 0.42
+                                Behavior on opacity { NumberAnimation { duration: window.tSlow; easing.type: Easing.OutQuad } }
 
                                 PillButton {
                                     text: "Noise Cancelling"
@@ -1150,6 +1203,9 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 132
                         spacing: 14
+                        enabled: controller.connected
+                        opacity: controller.connected ? 1.0 : 0.42
+                        Behavior on opacity { NumberAnimation { duration: window.tSlow; easing.type: Easing.OutQuad } }
 
                         Repeater {
                             model: [
@@ -1374,11 +1430,22 @@ ApplicationWindow {
                     Flow {
                         Layout.fillWidth: true
                         spacing: 8
+                        enabled: controller.connected
+                        opacity: controller.connected ? 1.0 : 0.42
+                        Behavior on opacity { NumberAnimation { duration: window.tSlow; easing.type: Easing.OutQuad } }
 
                         Repeater {
+                            // WH-1000XM6: the presets and names Sound Connect shows, in its order.
                             model: controller.tenBandEqualizer ? [
                                 { id: 0x00, name: "Off" },
-                                { id: 0xa0, name: "Custom" }
+                                { id: 0x30, name: "Heavy" },
+                                { id: 0x31, name: "Clear" },
+                                { id: 0x32, name: "Hard" },
+                                { id: 0x33, name: "Soft" },
+                                { id: 0x20, name: "Game" },
+                                { id: 0xa0, name: "Manual" },
+                                { id: 0xa1, name: "Custom 1" },
+                                { id: 0xa2, name: "Custom 2" }
                             ] : [
                                 { id: 0x00, name: "Off" },
                                 { id: 0x16, name: "Bass Boost" },
@@ -1433,6 +1500,9 @@ ApplicationWindow {
 
                     // Equalizer bands
                     Card {
+                        enabled: controller.connected
+                        opacity: controller.connected ? 1.0 : 0.42
+                        Behavior on opacity { NumberAnimation { duration: window.tSlow; easing.type: Easing.OutQuad } }
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
@@ -1518,6 +1588,9 @@ ApplicationWindow {
                         visible: controller.hasClearBass
                         Layout.fillWidth: true
                         Layout.preferredHeight: 96
+                        enabled: controller.connected
+                        opacity: controller.connected ? 1.0 : 0.42
+                        Behavior on opacity { NumberAnimation { duration: window.tSlow; easing.type: Easing.OutQuad } }
 
                         RowLayout {
                             anchors.fill: parent
@@ -1607,7 +1680,9 @@ ApplicationWindow {
 
                         Repeater {
                             model: [
-                                { key: "dsee",     title: "DSEE Extreme",    desc: "AI restores the highs that compression threw away", glyph: window.icons.sparkle },
+                                { key: "dsee", title: controller.dseeName,
+                                  desc: controller.dseeName === "DSEE HX" ? "Auto: active with SBC/AAC when EQ and surround effects are off" : "AI restores the highs that compression threw away",
+                                  glyph: window.icons.sparkle },
                                 { key: "speak",    title: "Speak-to-Chat",   desc: "Pauses playback and opens ambient when you talk",   glyph: window.icons.mic },
                                 { key: "adaptive", title: "Adaptive Volume", desc: "Balances level against your surroundings",          glyph: window.icons.sliders }
                             ]
@@ -1738,15 +1813,27 @@ ApplicationWindow {
                                     id: powerCombo
                                     implicitWidth: 134
                                     implicitHeight: 38
-                                    model: ["Off", "5 Minutes", "15 Minutes", "30 Minutes", "1 Hour", "3 Hours"]
-                                    currentIndex: controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? controller.autoPowerOff : -1
+                                    // WH-1000XM6: only "when removed" (device index 5) and
+                                    // "never" (device index 0), as in Sound Connect.
+                                    readonly property bool wearOrNever: controller.autoPowerOffWearOrNever
+                                    function toCombo(deviceIndex) {
+                                        if (!wearOrNever) return deviceIndex
+                                        return deviceIndex === 5 ? 0 : (deviceIndex === 0 ? 1 : -1)
+                                    }
+                                    function fromCombo(comboIndex) {
+                                        if (!wearOrNever) return comboIndex
+                                        return comboIndex === 0 ? 5 : 0
+                                    }
+                                    model: wearOrNever ? ["When removed", "Never"] : controller.autoPowerOffOptions
+                                    enabled: controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" && !controller.busy
+                                    currentIndex: controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? toCombo(controller.autoPowerOff) : -1
                                     Connections {
                                         target: controller
                                         function onStateChanged() { powerCombo.currentIndex = Qt.binding(function() {
-                                            return controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? controller.autoPowerOff : -1
+                                            return controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? powerCombo.toCombo(controller.autoPowerOff) : -1
                                         }) }
                                     }
-                                    onActivated: controller.setAutoPowerOff(index)
+                                    onActivated: controller.setAutoPowerOff(fromCombo(index))
 
                                     background: Rectangle {
                                         radius: 11

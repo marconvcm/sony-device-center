@@ -40,6 +40,20 @@ public:
                 auto frame = FrameCodec::decode(bytes);
                 if (frame.type == DataType::DataMdr && !frame.payload.empty()) {
                     opcodes.push_back(frame.payload[0]);
+                    // Answer the V2 init handshake (00 00 -> 01 00) like a real
+                    // device; a V2 connect fails when it goes unanswered.
+                    if (frame.payload[0] == 0x00) {
+                        queueIncoming(FrameCodec::encode(SonyFrame{
+                            .type = DataType::Ack,
+                            .sequence = static_cast<uint8_t>(1 - (frame.sequence & 1)),
+                            .payload = {}
+                        }));
+                        queueIncoming(FrameCodec::encode(SonyFrame{
+                            .type = DataType::DataMdr,
+                            .sequence = 0,
+                            .payload = {0x01, 0x00}
+                        }));
+                    }
                 }
             } catch (...) {
                 // Partial or malformed frames are not interesting here.

@@ -38,6 +38,34 @@ TEST_CASE("DeviceProfileRegistry: identifies model from advertised device names"
 
 TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known models", "[protocol][profile]")
 {
+    SECTION("WH-1000XM3 advertises verified V1 codec readback")
+    {
+        auto profile = DeviceProfileRegistry::getProfileForDevice("WH-1000XM3");
+        REQUIRE(profile.model == SonyModel::WH1000XM3);
+        REQUIRE(profile.protocol == SonyProtocolVersion::V1);
+        REQUIRE(profile.capabilities.codecInfo);
+        REQUIRE(profile.capabilities.firmwareInfo);
+    }
+
+    SECTION("WH-1000XM3 advertises verified five-band EQ and Clear Bass")
+    {
+        const auto profile = DeviceProfileRegistry::getProfileForDevice("WH-1000XM3");
+        REQUIRE(profile.capabilities.equalizer);
+        REQUIRE(profile.capabilities.clearBass);
+        REQUIRE_FALSE(profile.capabilities.tenBandEqualizer);
+    }
+
+    SECTION("WH-1000XM3 advertises verified DSEE HX, idle timers and firmware")
+    {
+        const auto profile = DeviceProfileRegistry::getProfileForDevice("WH-1000XM3");
+        REQUIRE(profile.capabilities.dsee);
+        REQUIRE(profile.capabilities.autoPowerOff);
+        REQUIRE(profile.capabilities.firmwareInfo);
+        REQUIRE_FALSE(profile.capabilities.wearSensor);
+        REQUIRE_FALSE(profile.capabilities.speakToChat);
+        REQUIRE_FALSE(profile.capabilities.adaptiveVolume);
+    }
+
     SECTION("WH-1000XM4 (V1)")
     {
         auto profile = DeviceProfileRegistry::getProfile(SonyModel::WH1000XM4);
@@ -76,6 +104,10 @@ TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known mode
         REQUIRE(profile->capabilities.speakToChat == true);
         REQUIRE(profile->capabilities.adaptiveVolume == true);
         REQUIRE(profile->capabilities.autoPowerOff == true);
+        // Sound Connect offers the same two values as on the XM6, and the
+        // XM5 (fw 2.5.1) ignores a timer value (28 05 01 01 -> 29 05 10 00).
+        REQUIRE(profile->capabilities.autoPowerOffChoices == AutoPowerOffChoices::WearOrNever);
+        REQUIRE_FALSE(autoPowerOffIndexSupported(profile->capabilities, 2));
         REQUIRE(profile->capabilities.firmwareInfo == true);
         REQUIRE(profile->capabilities.codecInfo == true);
     }
@@ -91,6 +123,17 @@ TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known mode
         // see issue #10.
         REQUIRE(profile->capabilities.clearBass == false);
         REQUIRE(profile->capabilities.tenBandEqualizer == true);
+        // Sound Connect lists no adaptive volume for the XM6 (fw 3.1.5) and
+        // the headset ACKs f6 0a without answering it.
+        REQUIRE(profile->capabilities.adaptiveVolume == false);
+        // Sound Connect offers only "Off when headphones are removed" (10 00)
+        // and "Do not turn off" (11 00) on the XM6 (fw 3.1.5).
+        REQUIRE(profile->capabilities.autoPowerOff == true);
+        REQUIRE(profile->capabilities.autoPowerOffChoices == AutoPowerOffChoices::WearOrNever);
+        REQUIRE(autoPowerOffIndexSupported(profile->capabilities, 0));
+        REQUIRE(autoPowerOffIndexSupported(profile->capabilities, 5));
+        for (int index : {1, 2, 3, 4})
+            REQUIRE_FALSE(autoPowerOffIndexSupported(profile->capabilities, index));
     }
 
     SECTION("WF-1000XM5 (TWS Earbuds, V2)")
@@ -103,6 +146,10 @@ TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known mode
         REQUIRE(profile->capabilities.dualBattery == true); // Dual battery for TWS
         REQUIRE(profile->capabilities.wearSensor == true);
         REQUIRE(profile->capabilities.adaptiveVolume == true);
+        // Models not checked on hardware keep the six timer choices.
+        REQUIRE(profile->capabilities.autoPowerOffChoices == AutoPowerOffChoices::Timer);
+        for (int index = 0; index < 6; ++index)
+            REQUIRE(autoPowerOffIndexSupported(profile->capabilities, index) == profile->capabilities.autoPowerOff);
     }
 }
 
@@ -157,6 +204,23 @@ TEST_CASE("Equalizer preset names round-trip", "[protocol][eq]") {
         CHECK(equalizerPresetId(code) == info.id);
         CHECK(equalizerPresetName(code) == std::string(info.displayName));
     }
+}
+
+TEST_CASE("WH-1000XM6 equalizer presets carry the Sound Connect names", "[protocol][eq]") {
+    // IDs from the XM6's capability reply (fw 3.1.5):
+    //   51 04 0a 0d 09 00 00 30 00 31 00 32 00 33 00 20 00 a0 00 a1 00 a2 00
+    // Names as Sound Connect shows them; each was selected in Sound Connect and
+    // matched to its 58 04 <id> 00 frame in a btsnoop capture.
+    const std::vector<std::pair<int, std::string>> xm6{
+        {0x00, "Off"}, {0x30, "Heavy"}, {0x31, "Clear"}, {0x32, "Hard"}, {0x33, "Soft"},
+        {0x20, "Game"}, {0xa0, "Manual"}, {0xa1, "Custom 1"}, {0xa2, "Custom 2"}};
+    for (const auto& [code, name] : xm6) {
+        CHECK(equalizerPresetName(code) == name);
+        CHECK(equalizerPresetFromName(name) == code);
+    }
+    CHECK(equalizerPresetFromName("custom-1") == 0xa1);
+    CHECK(equalizerPresetFromName("custom-2") == 0xa2);
+    CHECK(equalizerPresetFromName("heavy") == 0x30);
 }
 
 TEST_CASE("Equalizer preset lookup is case-insensitive and accepts aliases", "[protocol][eq]") {

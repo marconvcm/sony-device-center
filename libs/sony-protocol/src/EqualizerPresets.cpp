@@ -28,6 +28,14 @@ const std::vector<EqualizerPresetInfo>& equalizerPresets() noexcept {
         {EqualizerPreset::BassBoost,   "bass-boost",   "Bass Boost"},
         {EqualizerPreset::Speech,      "speech",       "Speech"},
         {EqualizerPreset::Manual,      "manual",       "Manual"},
+        // WH-1000XM6, named as in Sound Connect
+        {EqualizerPreset::Heavy,       "heavy",        "Heavy"},
+        {EqualizerPreset::Clear,       "clear",        "Clear"},
+        {EqualizerPreset::Hard,        "hard",         "Hard"},
+        {EqualizerPreset::Soft,        "soft",         "Soft"},
+        {EqualizerPreset::Game,        "game",         "Game"},
+        {EqualizerPreset::Custom1,     "custom-1",     "Custom 1"},
+        {EqualizerPreset::Custom2,     "custom-2",     "Custom 2"},
     };
     return kPresets;
 }

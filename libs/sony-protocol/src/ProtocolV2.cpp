@@ -27,22 +27,25 @@ int apoIndexFromCode(uint8_t c0, uint8_t c1) {
 
 } // namespace
 
-ProtocolV2::ProtocolV2(SonyProtocolSession& session, bool tenBandEqualizer, NoiseControlLayout noiseControlLayout,
-                       bool detailedBattery, uint8_t dseeInquiredType)
+ProtocolV2::ProtocolV2(SonyProtocolSession& session, bool tenBandEqualizer, NoiseControlLayout noiseControlLayout, bool detailedBattery, bool splitBattery,
+                       uint8_t dseeInquiredType)
     : _session(session), _tenBandEqualizer(tenBandEqualizer),
-      _noiseControlLayout(noiseControlLayout), _detailedBattery(detailedBattery),
+      _noiseControlLayout(noiseControlLayout), _detailedBattery(detailedBattery), _splitBattery(splitBattery),
       _dseeInquiredType(dseeInquiredType) {}
 
 void ProtocolV2::initDevice() {
     // V2 handshake init: 0x00 0x00 -> RET 0x01
-    try {
-        _session.sendAndAwaitResponse(
-            SonyFrame{ .type = DataType::DataMdr, .payload = {0x00, 0x00} },
-            0x01,
-            -1,
-            std::chrono::milliseconds(1000)
-        );
-    } catch (const SonyException&) {}
+    //
+    // A timeout is passed on to the caller. A device that ACKs this request
+    // but never answers it (seen on a WH-1000XM6 busy with another multipoint
+    // host) answers nothing else on this link either, so the connection has
+    // to be dropped and opened again rather than used.
+    _session.sendAndAwaitResponse(
+        SonyFrame{ .type = DataType::DataMdr, .payload = {0x00, 0x00} },
+        0x01,
+        -1,
+        std::chrono::milliseconds(1000)
+    );
 }
 
 BatteryState ProtocolV2::getBattery() {
@@ -63,6 +66,11 @@ BatteryState ProtocolV2::getBattery() {
             if (!_detailedBattery) return state;
         }
     } catch (const SonyException&) {}
+
+    // A WH-1000XM5 (fw 2.5.1) that is slow to answer above replies to the next
+    // two with 23 09 00 00 09 00 64 64 and 23 0a 00 00 1e, which would be shown
+    // as L 0%, R 9% and case 0%.
+    if (!_splitBattery) return state;
 
     // 2. Dual L/R battery for TWS earbuds: GET 22 09 -> RET 23 09 <Llvl> <Lchg> <Rlvl> <Rchg>
     try {
@@ -127,20 +135,22 @@ void ProtocolV2::setNoiseControl(const NoiseControlState& state) {
     };
 
     if (_noiseControlLayout == NoiseControlLayout::WhXb910N) {
-        // Hardware-verified six-state-byte payload, subtype 0x16.
-        // Byte 5 (0x02) is mandatory: not the standard V2 voice flag.
-        // Limit the ambient level to Sony's UI range: a value >20 can be
-        // stored by this model and leave it in an undefined state.
         const bool ambient = state.mode == NoiseControlMode::Ambient;
         payload = {0x68, 0x16, 0x01, effect, settingType, 0x02,
                    static_cast<uint8_t>(ambient ? voice : 0),
-                   static_cast<uint8_t>(std::clamp(state.ambientLevel, 1, 20))};
+                   static_cast<uint8_t>(
+                       std::clamp(state.ambientLevel, 1, 20))};
     } else if (_noiseControlLayout == NoiseControlLayout::Wf1000Xm4) {
         // Read before writing: byte 5 is the headset's wind setting. Preserve
         // it exactly, including non-default values; never invent one on failure.
         const auto current = _queryNoiseControl();
         payload[1] = 0x15;
         payload.insert(payload.begin() + 5, current.payload[5]);
+    } else if (_noiseControlLayout == NoiseControlLayout::Wh1000Xm6) {
+        // Sound Connect capture: same fields under type 0x19, plus two
+        // trailing bytes (meaning unknown, always 00 00).
+        payload[1] = 0x19;
+        payload.insert(payload.end(), {0x00, 0x00});
     }
     _session.send(SonyFrame{ .type = DataType::DataMdr, .payload = std::move(payload) });
 }
@@ -226,7 +236,7 @@ void ProtocolV2::setEqualizerCustom(int clearBass, const std::vector<int>& bands
 }
 
 bool ProtocolV2::getDsee() {
-    // WH-XB910N uses subtype 0x00; other V2 devices use 0x01.
+    // WH-XB910N uses subtype 0x00; other V2 models use 0x01.
     auto resp = _session.sendAndAwaitResponse(
         SonyFrame{ .type = DataType::DataMdr, .payload = {0xe6, _dseeInquiredType} },
         0xe7,
@@ -240,7 +250,7 @@ bool ProtocolV2::getDsee() {
 }
 
 void ProtocolV2::setDsee(bool enabled) {
-    // WH-XB910N uses subtype 0x00; other V2 devices use 0x01.
+    // Select the model-specific DSEE subtype.
     std::vector<uint8_t> payload = {
         0xe8,
         _dseeInquiredType,

@@ -248,6 +248,33 @@ TEST_CASE("ProtocolV2: reads noise control via inquired type 0x19 (WH-1000XM6)",
     REQUIRE(sent.payload == std::vector<uint8_t>{0x66, 0x19});
 }
 
+// Expected bytes are Sound Connect's own SET frames from a WH-1000XM6 btsnoop
+// capture: XM5 fields under type 0x19, followed by two trailing zero bytes.
+// For Off the app sent type 01, but the headset's echo (69 19 01 00 00 ...)
+// reports type 00, which is what the shared encoder already sends for Off.
+TEST_CASE("ProtocolV2: writes noise control via type 0x19 (WH-1000XM6)", "[protocol][v2]")
+{
+    struct Case { NoiseControlMode mode; std::vector<uint8_t> expected; };
+    const Case cases[] = {
+        {NoiseControlMode::NoiseCancelling, {0x68, 0x19, 0x01, 0x01, 0x00, 0x00, 0x14, 0x00, 0x00}},
+        {NoiseControlMode::Ambient,         {0x68, 0x19, 0x01, 0x01, 0x01, 0x00, 0x14, 0x00, 0x00}},
+        {NoiseControlMode::Off,             {0x68, 0x19, 0x01, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00}},
+    };
+    for (const auto& c : cases) {
+        ReplyingFakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV2 v2(session, true, NoiseControlLayout::Wh1000Xm6);
+        fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 0 } });
+
+        v2.setNoiseControl({.mode = c.mode, .ambientLevel = 20, .focusOnVoice = false});
+
+        REQUIRE(fake.sentCount() == 1);
+        auto sent = FrameCodec::decode(fake.lastSentFrame());
+        CHECK(sent.payload == c.expected);
+    }
+}
+
 TEST_CASE("ProtocolV2: WF-1000XM4 preserves wind control in type 0x15 writes", "[protocol][v2][wf-xm4]") {
     for (auto mode : {NoiseControlMode::Ambient, NoiseControlMode::NoiseCancelling, NoiseControlMode::Off}) {
         for (uint8_t wind : {0, 1, 2}) {
@@ -298,6 +325,21 @@ TEST_CASE("ProtocolV2: WF-1000XM4 validates readback before any write", "[protoc
     }
 }
 
+TEST_CASE("ProtocolV2: over-ear models are not asked for earbud battery records", "[protocol][v2]") {
+    ReplyingFakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+    ProtocolV2 v2(session, false, NoiseControlLayout::Standard, false, false);
+    // The WH-1000XM5 only ACKs while it starts up.
+    fake.queueReply({SonyFrame{.type=DataType::Ack, .sequence=1}});
+    const auto state = v2.getBattery();
+    CHECK_FALSE(state.main); CHECK_FALSE(state.left);
+    CHECK_FALSE(state.right); CHECK_FALSE(state.caseBattery);
+    const auto sent = fake.sentFrames();
+    REQUIRE(sent.size() == 1);
+    CHECK(FrameCodec::decode(sent[0]).payload == std::vector<uint8_t>{0x22, 0x00});
+}
+
 TEST_CASE("ProtocolV2: WF-1000XM4 collects TWS records after an aggregate reply", "[protocol][v2][wf-xm4]") {
     ReplyingFakeTransport fake;
     SonyProtocolSession session(&fake);
@@ -319,4 +361,37 @@ TEST_CASE("ProtocolV2: WF-1000XM4 collects TWS records after an aggregate reply"
         CHECK(state.main == 90); CHECK(state.charging);
         CHECK_FALSE(state.caseBattery);
     }
+}
+
+TEST_CASE("ProtocolV2: initDevice fails when the init handshake is not answered", "[protocol][v2]")
+{
+    // A WH-1000XM6 that is busy with another multipoint host ACKs the init
+    // request 00 00 but never sends the 01 reply, and answers nothing after
+    // it. The handshake must report that instead of passing silently.
+    ReplyingFakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+
+    ProtocolV2 v2(session, true, NoiseControlLayout::Wh1000Xm6);
+    fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 1 } });
+
+    REQUIRE_THROWS_AS(v2.initDevice(), SonyException);
+
+    auto sent = FrameCodec::decode(fake.sentFrames().front());
+    REQUIRE(sent.payload == std::vector<uint8_t>{0x00, 0x00});
+}
+
+TEST_CASE("ProtocolV2: initDevice succeeds when the init handshake is answered", "[protocol][v2]")
+{
+    ReplyingFakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+
+    ProtocolV2 v2(session, true, NoiseControlLayout::Wh1000Xm6);
+    // Captured from a WH-1000XM6 (firmware 3.1.5): 00 00 -> 01 00 03 00 30 32 00 00
+    fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 1 },
+                      SonyFrame{ .type = DataType::DataMdr, .sequence = 1,
+                                 .payload = {0x01, 0x00, 0x03, 0x00, 0x30, 0x32, 0x00, 0x00} } });
+
+    REQUIRE_NOTHROW(v2.initDevice());
 }

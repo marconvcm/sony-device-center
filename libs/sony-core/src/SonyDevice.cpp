@@ -62,8 +62,7 @@ void SonyDevice::connect(const transport::DeviceAddress& address, std::string_vi
             _state.features[name].availability = supported ? "unknown" : "unsupported";
     }
     _transport->connect(address);
-    // The WH-XB910N RFCOMM socket may return ENOTCONN immediately after
-    // connect(). The 400ms settle time was measured on real hardware.
+    // Allow the WH-XB910N RFCOMM connection to settle.
     if (_profile.model == protocol::SonyModel::WHXB910N)
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
     _setupSession();
@@ -72,7 +71,12 @@ void SonyDevice::connect(const transport::DeviceAddress& address, std::string_vi
         try {
             _protocol->initDevice();
         } catch (const SonyException& ex) {
+            // Only V2 reports a failed handshake; V1 init is best-effort. A V2
+            // link whose handshake went unanswered stays silent, so fail the
+            // connect and let the caller retry on a fresh connection (#11).
             Logger::warn(LogCategory::Device, "Device init handshake failed: " + std::string(ex.what()));
+            if (_session) _session->disconnect();
+            throw;
         }
     }
 
@@ -143,7 +147,7 @@ void SonyDevice::_setupSession() {
     } else {
         _protocol = std::make_unique<protocol::ProtocolV2>(*_session, _capabilities.tenBandEqualizer,
                                                            _capabilities.noiseControlLayout,
-            _profile.model == protocol::SonyModel::WF1000XM4,
+            _profile.model == protocol::SonyModel::WF1000XM4, _capabilities.dualBattery,
             _capabilities.dseeInquiredType);
     }
 
@@ -267,7 +271,13 @@ void SonyDevice::setNoiseControl(const protocol::NoiseControlState& nc) {
 void SonyDevice::setAnc(bool enabled) {
     protocol::NoiseControlState nc;
     nc.mode = enabled ? protocol::NoiseControlMode::NoiseCancelling : protocol::NoiseControlMode::Off;
-    nc.ambientLevel = 0;
+    // Send the headset's own ambient level, as Sound Connect does. The headset
+    // ignores it outside Ambient, and the state keeps it for the next switch
+    // back to Ambient (#34).
+    {
+        std::lock_guard lock(_stateMutex);
+        nc.ambientLevel = _state.noiseControl.ambientLevel;
+    }
     nc.focusOnVoice = false;
     setNoiseControl(nc);
 }
@@ -280,9 +290,17 @@ void SonyDevice::setAmbient(int level, bool focusOnVoice) {
     setNoiseControl(nc);
 }
 
+void SonyDevice::_requireEqualizerCodec() {
+    // XM3 ACKs EQ writes over LDAC but does not apply them; SBC is verified.
+    if (_profile.model == protocol::SonyModel::WH1000XM3 && _protocol->getCodec() != "SBC")
+        throw SonyException(SonyErrorCode::Unsupported,
+            "WH-1000XM3 equalizer requires SBC. Select the SBC Bluetooth audio profile and retry.");
+}
+
 void SonyDevice::setEqualizerPreset(int preset) {
     if (preset < 0 || preset > 255) return;
     if (!_protocol) return;
+    _requireEqualizerCodec();
     _protocol->setEqualizerPreset(preset);
     {
         std::lock_guard lock(_stateMutex);
@@ -295,6 +313,7 @@ void SonyDevice::setEqualizerPreset(int preset) {
 
 void SonyDevice::setEqualizerCustom(int clearBass, const std::vector<int>& bands) {
     if (!_protocol) return;
+    _requireEqualizerCodec();
     _protocol->setEqualizerCustom(clearBass, bands);
     {
         std::lock_guard lock(_stateMutex);
@@ -320,6 +339,13 @@ void SonyDevice::setDsee(bool enabled) {
 
 void SonyDevice::setAutoPowerOff(int index) {
     if (!_protocol) return;
+    if (_profile.model == protocol::SonyModel::WH1000XM3 && index == 5)
+        throw SonyException(SonyErrorCode::Unsupported, "WH-1000XM3 has no wearing sensor; select an idle timer instead.");
+    if (!protocol::autoPowerOffIndexSupported(_capabilities, index))
+        throw SonyException(SonyErrorCode::Unsupported,
+                            "Auto power off value " + std::to_string(index) + " is not supported by this device" +
+                            (_capabilities.autoPowerOffChoices == protocol::AutoPowerOffChoices::WearOrNever
+                                 ? " (use 5 = when removed, 0 = never)" : ""));
     _protocol->setAutoPowerOff(index);
     {
         std::lock_guard lock(_stateMutex);
@@ -361,6 +387,30 @@ void SonyDevice::_markError(const std::string& feature, const SonyException& ex)
     status.availability = ex.code() == SonyErrorCode::Unsupported ? "unsupported" : status.lastSuccessMs ? "stale" : "unknown";
     status.error = ex.what();
 }
+void SonyDevice::refreshCodec() {
+    if (!_protocol || !_capabilities.codecInfo) return;
+    try {
+        auto value = _protocol->getCodec();
+        if (value.empty()) throw SonyException(SonyErrorCode::InvalidResponse, "Codec not reported");
+        std::lock_guard lock(_stateMutex);
+        _state.codec = value;
+        _markSuccess("codec");
+    } catch (const SonyException& ex) { _markError("codec", ex); }
+    _dispatcher.dispatch(protocol::DeviceStateChanged{snapshot()});
+}
+
+void SonyDevice::refreshFirmware() {
+    if (!_protocol || !_capabilities.firmwareInfo) return;
+    try {
+        auto value = _protocol->getFirmwareVersion();
+        if (value.empty()) throw SonyException(SonyErrorCode::InvalidResponse, "Firmware not reported");
+        std::lock_guard lock(_stateMutex);
+        _state.firmware = value;
+        _markSuccess("firmware");
+    } catch (const SonyException& ex) { _markError("firmware", ex); }
+    _dispatcher.dispatch(protocol::DeviceStateChanged{snapshot()});
+}
+
 void SonyDevice::refreshSettingsStep() {
     if (!_protocol || !isConnected()) return;
     // Nine steps, each scheduled separately. Optional features are never probed
@@ -369,17 +419,11 @@ void SonyDevice::refreshSettingsStep() {
     if (step == 0) { refreshNoiseControl(); return; }
     if (step == 1) { refreshEqualizer(); return; }
     if (step == 2) { refreshDsee(); return; }
+    if (step == 3) { refreshCodec(); return; }
+    if (step == 4) { refreshFirmware(); return; }
     std::string feature;
     try {
-        if (step == 3 && _capabilities.codecInfo) {
-            feature = "codec"; auto value = _protocol->getCodec();
-            if (value.empty()) throw SonyException(SonyErrorCode::InvalidResponse, "Codec not reported");
-            std::lock_guard lock(_stateMutex); _state.codec = value; _markSuccess(feature);
-        } else if (step == 4 && _capabilities.firmwareInfo) {
-            feature = "firmware"; auto value = _protocol->getFirmwareVersion();
-            if (value.empty()) throw SonyException(SonyErrorCode::InvalidResponse, "Firmware not reported");
-            std::lock_guard lock(_stateMutex); _state.firmware = value; _markSuccess(feature);
-        } else if (step == 5 && _capabilities.speakToChat) {
+        if (step == 5 && _capabilities.speakToChat) {
             feature = "speakToChat"; auto value = _protocol->getSpeakToChat();
             std::lock_guard lock(_stateMutex); _state.speakToChat = value; _markSuccess(feature);
         } else if (step == 6 && _capabilities.adaptiveVolume) {

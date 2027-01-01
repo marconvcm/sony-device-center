@@ -33,6 +33,38 @@ void queueReply(FakeTransport& fake, std::vector<uint8_t> payload) {
 
 } // namespace
 
+TEST_CASE("ProtocolV1: discovers the protocol before querying device state", "[protocol][v1][regression]")
+{
+    ReplyingFakeTransport fake;
+    SonyProtocolSession session(&fake);
+    session.connect("11:22:33:44:55:66");
+    ProtocolV1 v1(session);
+
+    SECTION("discovery receives an answer") {
+        fake.queueReply({
+            SonyFrame{ .type = DataType::Ack, .sequence = 1 },
+            SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0x01, 0x00, 0x40, 0x00} }
+        });
+    }
+    SECTION("an unanswered discovery does not prevent state queries") {
+        fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 1 } });
+    }
+    fake.queueReply({
+        SonyFrame{ .type = DataType::Ack, .sequence = 0 },
+        SonyFrame{ .type = DataType::DataMdr, .sequence = 1, .payload = {0x67, 0x02, 1, 2, 2, 1, 0, 0} }
+    });
+    fake.queueReply({
+        SonyFrame{ .type = DataType::Ack, .sequence = 1 },
+        SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0x11, 0x00, 100, 0} }
+    });
+
+    REQUIRE_NOTHROW(v1.initDevice());
+    REQUIRE(v1.getBattery().main == 100);
+    REQUIRE(dataRequestPayloads(fake) == std::vector<std::vector<uint8_t>>{
+        {0x00, 0x00}, {0x66, 0x02}, {0x10, 0x00}
+    });
+}
+
 TEST_CASE("ProtocolV1: explicit regression - battery request must NEVER send opcode 0x22", "[protocol][v1][regression]")
 {
     FakeTransport fake;
@@ -221,6 +253,13 @@ TEST_CASE("ProtocolV1: reads firmware version and codec", "[protocol][v1]")
         REQUIRE(v1.getCodec() == "AAC");
         REQUIRE(firstRequestPayload(fake) == std::vector<uint8_t>{0x18, 0x00});
     }
+
+    SECTION("WH-1000XM3 LDAC reply captured on hardware")
+    {
+        queueReply(fake, {0x19, 0x00, 0x10});
+        REQUIRE(v1.getCodec() == "LDAC");
+        REQUIRE(firstRequestPayload(fake) == std::vector<uint8_t>{0x18, 0x00});
+    }
 }
 
 TEST_CASE("ProtocolV1: sends VPT and sound position commands", "[protocol][v1]")
@@ -338,9 +377,69 @@ TEST_CASE("ProtocolV1: unsupported features throw Unsupported", "[protocol][v1]"
 
     ProtocolV1 v1(session);
 
-    REQUIRE_THROWS_AS(v1.getDsee(), SonyException);
-    REQUIRE_THROWS_AS(v1.setDsee(true), SonyException);
     REQUIRE_THROWS_AS(v1.getAdaptiveVolume(), SonyException);
-    REQUIRE_THROWS_AS(v1.getAutoPowerOff(), SonyException);
     REQUIRE(fake.sentCount() == 0);
+}
+
+TEST_CASE("ProtocolV1: DSEE HX uses subtype 02 and the fourth response byte", "[protocol][v1]")
+{
+    for (bool enabled : {false, true}) {
+        ReplyingFakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV1 protocol(session);
+        fake.queueReply({
+            SonyFrame{ .type = DataType::Ack, .sequence = 1 },
+            SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0xe7, 2, 0, static_cast<uint8_t>(enabled)} }
+        });
+        REQUIRE(protocol.getDsee() == enabled);
+        fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 0 } });
+        protocol.setDsee(!enabled);
+        REQUIRE(dataRequestPayloads(fake) == std::vector<std::vector<uint8_t>>{
+            {0xe6, 2}, {0xe8, 2, 0, static_cast<uint8_t>(!enabled)}
+        });
+    }
+}
+
+TEST_CASE("ProtocolV1: auto-power-off maps all idle timers and validates selections", "[protocol][v1]")
+{
+    const std::vector<std::vector<uint8_t>> codes{{0x11, 0}, {0, 0}, {1, 1}, {2, 2}, {3, 3}, {0x10, 0}};
+    for (int index = 0; index < 6; ++index) {
+        ReplyingFakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV1 protocol(session);
+        fake.queueReply({
+            SonyFrame{ .type = DataType::Ack, .sequence = 1 },
+            SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = {0xf7, 4, 1, codes[index][0], codes[index][1]} }
+        });
+        REQUIRE(protocol.getAutoPowerOff() == index);
+        fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 0 } });
+        protocol.setAutoPowerOff(index);
+        REQUIRE(dataRequestPayloads(fake) == std::vector<std::vector<uint8_t>>{
+            {0xf6, 4}, {0xf8, 4, 1, codes[index][0], codes[index][1]}
+        });
+        const auto count = fake.sentCount();
+        REQUIRE_THROWS_AS(protocol.setAutoPowerOff(-1), SonyException);
+        REQUIRE_THROWS_AS(protocol.setAutoPowerOff(6), SonyException);
+        REQUIRE(fake.sentCount() == count);
+    }
+}
+
+TEST_CASE("ProtocolV1: malformed feature replies do not become valid settings", "[protocol][v1]")
+{
+    for (const auto& payload : std::vector<std::vector<uint8_t>>{
+        {0xe7, 2, 0}, {0xe7, 2, 0, 2}, {0xe7, 2, 1, 1},
+        {0xf7, 4, 1, 0}, {0xf7, 4, 0, 0, 0}, {0xf7, 4, 1, 9, 9}}) {
+        ReplyingFakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV1 protocol(session);
+        fake.queueReply({
+            SonyFrame{ .type = DataType::Ack, .sequence = 1 },
+            SonyFrame{ .type = DataType::DataMdr, .sequence = 0, .payload = payload }
+        });
+        if (payload[0] == 0xe7) REQUIRE_THROWS_AS(protocol.getDsee(), SonyException);
+        else REQUIRE_THROWS_AS(protocol.getAutoPowerOff(), SonyException);
+    }
 }

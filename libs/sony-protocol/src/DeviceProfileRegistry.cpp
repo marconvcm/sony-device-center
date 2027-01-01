@@ -17,7 +17,7 @@ std::string toUpper(std::string_view input) {
 
 const std::vector<DeviceProfile>& getStaticProfiles() {
     static const std::vector<DeviceProfile> profiles = {
-        // WH-1000XM3 (V1 protocol, ANC/Ambient, Single battery)
+        // WH-1000XM3: codec readback verified on hardware (18 00 -> 19 00 10, LDAC).
         DeviceProfile{
             .model = SonyModel::WH1000XM3,
             .protocol = SonyProtocolVersion::V1,
@@ -27,15 +27,16 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
                 .noiseCancelling = true,
                 .ambientSound = true,
                 .focusOnVoice = true,
-                .equalizer = false,
-                .clearBass = false,
+                // EQ and Clear Bass writes verified on hardware with SBC.
+                .equalizer = true,
+                .clearBass = true,
                 .tenBandEqualizer = false,
-                .dsee = false,
+                .dsee = true,
                 .speakToChat = false,
                 .adaptiveVolume = false,
-                .autoPowerOff = false,
-                .firmwareInfo = false,
-                .codecInfo = false,
+                .autoPowerOff = true,
+                .firmwareInfo = true,
+                .codecInfo = true,
                 .wearSensor = false,
                 .multipoint = false
             }
@@ -83,6 +84,9 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
                 .speakToChat = true,
                 .adaptiveVolume = true,
                 .autoPowerOff = true,
+                // Sound Connect: only "when removed" / "do not turn off";
+                // timer values are ignored by the headset (fw 2.5.1).
+                .autoPowerOffChoices = AutoPowerOffChoices::WearOrNever,
                 .firmwareInfo = true,
                 .codecInfo = true,
                 .wearSensor = true,
@@ -106,8 +110,11 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
                 .noiseControlLayout = NoiseControlLayout::Wh1000Xm6,
                 .dsee = true,
                 .speakToChat = true,
-                .adaptiveVolume = true,
+                // No adaptive volume in Sound Connect; f6 0a is ACKed but
+                // never answered (fw 3.1.5).
+                .adaptiveVolume = false,
                 .autoPowerOff = true,
+                .autoPowerOffChoices = AutoPowerOffChoices::WearOrNever,
                 .firmwareInfo = true,
                 .codecInfo = true,
                 .wearSensor = true,

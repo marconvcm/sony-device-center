@@ -103,6 +103,11 @@ void DeviceCenterController::_applySnapshot(const QByteArray& data) {
 QString DeviceCenterController::deviceName() const { return _deviceName; }
 QString DeviceCenterController::deviceAddress() const { return _deviceAddress; }
 bool DeviceCenterController::isConnected() const { return _connected; }
+bool DeviceCenterController::searching() const {
+    // busy covers a connect the user just asked for; its state arrives later.
+    return !_connected && (_busy || _connectionState == "searching"
+        || _connectionState == "connecting" || _connectionState == "retrying");
+}
 int DeviceCenterController::batteryLevel() const { return _batteryLevel; }
 bool DeviceCenterController::isCharging() const { return _isCharging; }
 QString DeviceCenterController::noiseControlMode() const { return _noiseControlMode; }
@@ -119,7 +124,9 @@ int DeviceCenterController::autoPowerOff() const { return _autoPowerOff; }
 
 QString DeviceCenterController::heroImagePath() const {
     QString lower = _deviceName.toLower();
-    if (lower.contains("wf") && lower.contains("xm6")) {
+    if (lower.contains("xb910n")) {
+        return "resources/devices/wh-xb910n.png";
+    } else if (lower.contains("wf") && lower.contains("xm6")) {
         return "resources/devices/wf-1000xm6.png";
     } else if (lower.contains("wf") && lower.contains("xm5")) {
         return "resources/devices/wf-1000xm5.png";
@@ -155,9 +162,18 @@ bool DeviceCenterController::tenBandEqualizer() const { return _capabilities.val
 
 bool DeviceCenterController::hasDsee() const { return _capabilities.value("dsee").toBool(); }
 
+QString DeviceCenterController::dseeName() const { return _capabilities.value("dseeName").toString("DSEE"); }
+
+QStringList DeviceCenterController::autoPowerOffOptions() const {
+    QStringList options{"Off", "5 Minutes", "30 Minutes", "1 Hour", "3 Hours"};
+    if (_capabilities.value("wearSensor").toBool()) options.append("When taken off");
+    return options;
+}
+
 bool DeviceCenterController::hasSpeakToChat() const { return _capabilities.value("speakToChat").toBool(); }
 
 bool DeviceCenterController::hasAdaptiveVolume() const { return _capabilities.value("adaptiveVolume").toBool(); }
+bool DeviceCenterController::autoPowerOffWearOrNever() const { return _capabilities.value("autoPowerOffChoices").toString() == "wearOrNever"; }
 
 QVariantList DeviceCenterController::pairedDevices() const { return _pairedDevices; }
 

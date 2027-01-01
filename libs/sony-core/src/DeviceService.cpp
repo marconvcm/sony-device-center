@@ -39,7 +39,7 @@ std::vector<DiscoveredDevice> DeviceService::discoverDevices() {
 
 void DeviceService::connect(const transport::DeviceAddress& address, std::string_view name) {
     std::lock_guard lock(_mutex);
-    _target = address.str(); _automatic = true; _retrySeconds = 1;
+    _target = address.str(); _onlyTarget = false; _automatic = true; _retrySeconds = 1;
     try { _connect(address, name); }
     catch (const std::exception& ex) {
         _wasConnected = false;
@@ -99,7 +99,7 @@ protocol::DeviceStateSnapshot DeviceService::snapshot() const {
 
 void DeviceService::startAutoConnect(std::string address) {
     std::lock_guard lock(_mutex);
-    _target = std::move(address); _automatic = true; _retrySeconds = 1;
+    _target = std::move(address); _onlyTarget = !_target.empty(); _automatic = true; _retrySeconds = 1;
     _nextAttempt = _now(); _connectionState = "searching";
 }
 std::string DeviceService::connectionState() const {
@@ -108,6 +108,35 @@ std::string DeviceService::connectionState() const {
 }
 std::string DeviceService::selectedAddress() const { std::lock_guard lock(_mutex); return _selected; }
 std::string DeviceService::lastError() const { std::lock_guard lock(_mutex); return _lastError; }
+std::vector<DiscoveredDevice> DeviceService::_candidates() {
+    auto candidates = discoverDevices();
+    if (_target.empty()) return candidates;
+    auto found = std::find_if(candidates.begin(), candidates.end(), [this](const auto& d) { return d.address == _target; });
+    DiscoveredDevice selected{.address = _target};
+    if (found != candidates.end()) {
+        selected = *found;
+        candidates.erase(found);
+    }
+    if (_onlyTarget || selected.connected.value_or(false)) return {selected};
+    // The chosen headset is not connected to the computer. Try the ones that
+    // are first, so switching headsets does not need a restart.
+    std::erase_if(candidates, [](const auto& d) { return !d.connected.value_or(false); });
+    candidates.push_back(std::move(selected));
+    return candidates;
+}
+
+// Returns true when a candidate has connected to the computer since the last scan.
+bool DeviceService::_scan(const std::vector<DiscoveredDevice>& candidates) {
+    std::vector<std::string> connected;
+    for (const auto& d : candidates)
+        if (d.connected.value_or(false)) connected.push_back(d.address);
+    const bool added = std::any_of(connected.begin(), connected.end(), [this](const auto& address) {
+        return std::find(_systemConnected.begin(), _systemConnected.end(), address) == _systemConnected.end();
+    });
+    _systemConnected = std::move(connected);
+    return added;
+}
+
 void DeviceService::tick() {
     std::lock_guard lock(_mutex);
     if (isConnected()) {
@@ -129,22 +158,24 @@ void DeviceService::tick() {
         _nextAttempt = _now(); _connectionState = "retrying";
         Logger::warn(LogCategory::Device, _lastError);
     }
-    if (_now() < _nextAttempt) return;
+    const bool due = _now() >= _nextAttempt;
+    if (!due && _now() < _nextScan) return;
+    _nextScan = _now() + std::chrono::seconds(2);
     try {
-        auto candidates = discoverDevices();
-        if (!_target.empty()) {
-            auto found = std::find_if(candidates.begin(), candidates.end(), [this](const auto& d) { return d.address == _target; });
-            DiscoveredDevice selected{.address = _target};
-            if (found != candidates.end()) selected = *found;
-            candidates = {selected};
-        }
+        const auto candidates = _candidates();
+        const bool added = _scan(candidates);
+        if (!due && !added) return;
+        if (added) _retrySeconds = 1;
         _connectionState = "searching";
         for (const auto& candidate : candidates) {
             try { _connect(transport::DeviceAddress(candidate.address), candidate.name); return; }
             catch (const std::exception& ex) { _lastError = ex.what(); if (_device) _device->disconnect(); }
         }
         if (candidates.empty()) _lastError = "No paired Sony device found";
-    } catch (const std::exception& ex) { _lastError = ex.what(); }
+    } catch (const std::exception& ex) {
+        if (!due) return;
+        _lastError = ex.what();
+    }
     _connectionState = "retrying";
     Logger::warn(LogCategory::Device, _lastError + "; retry in " + std::to_string(_retrySeconds) + "s");
     _nextAttempt = _now() + std::chrono::seconds(_retrySeconds);

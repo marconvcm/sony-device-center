@@ -53,7 +53,7 @@ real hardware.
 | Device | Protocol | Status | Notes |
 | :--- | :---: | :--- | :--- |
 | **WH-1000XM5** | V2 | ✅ Verified | Maintainer's device |
-| **WH-1000XM3** | V1 | ✅ Verified | Maintainer's device |
+| **WH-1000XM3** | V1 | ✅ Verified | Codec readback, EQ/Clear Bass (SBC only; select SBC before editing EQ, LDAC writes are not applied), DSEE HX Off/Auto, idle shutdown timers and firmware readback verified on Linux (firmware 2.0.0). DSEE HX processing requires SBC/AAC with EQ, Surround and Sound Position off. |
 | **WH-1000XM6** | V2 | ⚠️ Partially working | 10-band EQ verified by the contributor on firmware 3.1.5 ([#44](../../pull/44)); noise-control readback remains unresolved, battery intermittent ([#11](../../issues/11)) |
 | **WF-1000XM6** | V2 | ✅ Verified | Community report |
 | **MDR-1000X** | V1 | ❌ Known broken | Shows as disconnected, no controls work ([#12](../../issues/12)) |
@@ -97,14 +97,27 @@ that is the only way this table improves. `sonyctl -v info` output is ideal.
    sudo apt update && sudo apt install -y \
        build-essential cmake git \
        libbluetooth-dev libdbus-1-dev libglfw3-dev \
-       qt6-base-dev qt6-declarative-dev qml6-module-qtquick-controls
+       qt6-base-dev qt6-declarative-dev \
+       qml6-module-qtquick qml6-module-qtquick-controls \
+       qml6-module-qtquick-templates qml6-module-qtquick-layouts \
+       qml6-module-qtquick-shapes qml6-module-qtquick-window \
+       qml6-module-qtqml-workerscript
 
    # Fedora
    sudo dnf install -y \
        gcc-c++ cmake git \
        bluez-libs-devel dbus-devel glfw-devel \
        qt6-qtbase-devel qt6-qtdeclarative-devel
+
+   # Arch
+   sudo pacman -Syu --needed \
+       base-devel cmake git \
+       bluez-libs dbus glfw \
+       qt6-base qt6-declarative
    ```
+   On Arch you can also install the community-maintained
+   [`sony-device-center`](https://aur.archlinux.org/packages/sony-device-center)
+   package from the AUR instead of building from this checkout.
 
 2. **Install submodules**:
    ```bash
@@ -114,7 +127,7 @@ that is the only way this table improves. `sonyctl -v info` output is ideal.
 3. **Configure and compile**:
    ```bash
    cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
-   cmake --build build --parallel
+   cmake --build build --parallel "$(nproc)"
    ```
 
 4. **Run tests**:

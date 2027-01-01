@@ -71,7 +71,7 @@ IpcCommand IpcProtocol::parseCommand(std::string_view line) {
     } else if (verb == "ambient") {
         cmd.type = IpcCommandType::Ambient;
     } else if (verb == "eq") {
-        if (tokens.size() > 1 && toLower(tokens[1]) == "get") {
+        if (tokens.size() == 1 || toLower(tokens[1]) == "get") {
             cmd.type = IpcCommandType::EqGet;
         } else if (tokens.size() > 1 && toLower(tokens[1]) == "preset") {
             cmd.type = IpcCommandType::EqPreset;
@@ -320,6 +320,11 @@ IpcResponse IpcProtocol::execute(const IpcCommand& cmd, IDeviceService& service)
                 dev->setEqualizerCustom(0, bands);
             } else {
                 // args: [custom, clearBass, b1, b2, b3, b4, b5] or [clearBass, b1..b5]
+                if (cmd.args.size() <= startIdx) {
+                    resp.success = false;
+                    resp.message = "Missing values: eq custom <clear bass> <b1> ... <b5> (-10 to 10 each)";
+                    return resp;
+                }
                 int clearBass = 0;
                 std::vector<int> bands(5, 0);
                 if (cmd.args.size() > startIdx) {

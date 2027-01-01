@@ -4,6 +4,7 @@
 #include <QThread>
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 #include <memory>
 #include <string>
@@ -21,6 +22,7 @@ class DeviceCenterController : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY stateChanged)
     Q_PROPERTY(QString connectionState READ connectionState NOTIFY stateChanged)
+    Q_PROPERTY(bool searching READ searching NOTIFY stateChanged)
     Q_PROPERTY(QString codec READ codec NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap featureStatus READ featureStatus NOTIFY stateChanged)
     Q_PROPERTY(QString deviceName READ deviceName NOTIFY stateChanged)
@@ -50,8 +52,11 @@ class DeviceCenterController : public QObject {
     Q_PROPERTY(bool hasClearBass READ hasClearBass NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool tenBandEqualizer READ tenBandEqualizer NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool hasDsee READ hasDsee NOTIFY capabilitiesChanged)
+    Q_PROPERTY(QString dseeName READ dseeName NOTIFY capabilitiesChanged)
+    Q_PROPERTY(QStringList autoPowerOffOptions READ autoPowerOffOptions NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool hasSpeakToChat READ hasSpeakToChat NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool hasAdaptiveVolume READ hasAdaptiveVolume NOTIFY capabilitiesChanged)
+    Q_PROPERTY(bool autoPowerOffWearOrNever READ autoPowerOffWearOrNever NOTIFY capabilitiesChanged)
 
     Q_PROPERTY(QVariantList pairedDevices READ pairedDevices NOTIFY pairedDevicesChanged)
 
@@ -67,6 +72,7 @@ public:
     bool busy() const { return _busy; }
     QString lastError() const { return _lastError; }
     QString connectionState() const { return _connectionState; }
+    [[nodiscard]] bool searching() const;
     QString codec() const { return _codec; }
     QVariantMap featureStatus() const { return _features; }
     Q_INVOKABLE void clearError() { _lastError.clear(); emit stateChanged(); }
@@ -97,8 +103,11 @@ public:
     [[nodiscard]] bool hasClearBass() const;
     [[nodiscard]] bool tenBandEqualizer() const;
     [[nodiscard]] bool hasDsee() const;
+    [[nodiscard]] QString dseeName() const;
+    [[nodiscard]] QStringList autoPowerOffOptions() const;
     [[nodiscard]] bool hasSpeakToChat() const;
     [[nodiscard]] bool hasAdaptiveVolume() const;
+    [[nodiscard]] bool autoPowerOffWearOrNever() const;
 
     [[nodiscard]] QVariantList pairedDevices() const;
 

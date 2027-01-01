@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include "sony/core/DeviceService.h"
+#include "sony/core/IpcProtocol.h"
 #include "sony/core/JsonProtocol.h"
 #include "sony/core/IpcServer.h"
 #include "sony/core/IpcClient.h"
@@ -77,6 +78,78 @@ TEST_CASE("Lifecycle retries with backoff and rediscovers without a restart", "[
         if (!frame.payload.empty()) CHECK(frame.payload[0] != 0x22);
     }
 }
+TEST_CASE("Lifecycle reconnects a V2 device that leaves the init handshake unanswered", "[core][recovery]") {
+    // Issue #11: a WH-1000XM6 that is busy with another multipoint host ACKs
+    // the init request but never answers it or anything after it. The link
+    // stays up, so without a failed connect the service would report a
+    // connected device with no battery for the whole session.
+    auto now = DeviceService::Clock::time_point{};
+    auto transport = std::make_shared<ReplyTransport>();
+    auto discovery = std::make_shared<FakeDeviceDiscovery>();
+    discovery->addDevice({"WH-1000XM5", DeviceAddress("11:22:33:44:55:66"), true, true});
+    transport->silentConnections = 1;
+    DeviceService service(transport, discovery, [&] { return now; });
+    service.startAutoConnect("11:22:33:44:55:66");
+
+    service.tick();
+    CHECK(transport->attempts.size() == 1);
+    CHECK_FALSE(service.isConnected());
+    CHECK(service.connectionState() == "retrying");
+
+    now += std::chrono::seconds(1); service.tick();
+    REQUIRE(service.isConnected());
+    CHECK(transport->attempts.size() == 2);
+    REQUIRE(service.snapshot()->battery.main.has_value());
+    CHECK(*service.snapshot()->battery.main == 85);
+}
+
+TEST_CASE("Codec and firmware can be read without the polling loop", "[core][device]") {
+    // Replies captured from a WH-1000XM6 (fw 3.1.5) and a WH-1000XM5 (fw 2.5.1).
+    auto transport = std::make_shared<ReplyTransport>();
+    auto discovery = std::make_shared<FakeDeviceDiscovery>();
+    DeviceService service(transport, discovery);
+    const auto info = [&service] {
+        return IpcProtocol::execute(IpcProtocol::parseCommand("info"), service).data;
+    };
+    const auto read = [&service] {
+        service.activeDevice()->refreshCodec();
+        service.activeDevice()->refreshFirmware();
+    };
+    const DeviceAddress address("11:22:33:44:55:66");
+
+    SECTION("WH-1000XM6") {
+        transport->firmwareReply = {0x05, 0x02, 0x05, 0x33, 0x2e, 0x31, 0x2e, 0x35};
+        transport->codecReply = {0x13, 0x02, 0x10};
+        service.connect(address, "WH-1000XM6");
+        CHECK(info().find("Firmware: Unknown") != std::string::npos);
+        read();
+        CHECK(info().find("Firmware: 3.1.5\n") != std::string::npos);
+        CHECK(info().find("Codec: LDAC\n") != std::string::npos);
+    }
+    SECTION("WH-1000XM5") {
+        transport->firmwareReply = {0x05, 0x02, 0x05, 0x32, 0x2e, 0x35, 0x2e, 0x31};
+        transport->codecReply = {0x13, 0x02, 0x10};
+        service.connect(address, "WH-1000XM5");
+        read();
+        CHECK(info().find("Firmware: 2.5.1\n") != std::string::npos);
+        CHECK(info().find("Codec: LDAC\n") != std::string::npos);
+    }
+    SECTION("An unanswered firmware inquiry leaves the rest intact") {
+        transport->codecReply = {0x13, 0x02, 0x10};
+        service.connect(address, "WH-1000XM6");
+        CHECK_NOTHROW(read());
+        CHECK(service.isConnected());
+        CHECK(info().find("Firmware: Unknown\n") != std::string::npos);
+        CHECK(info().find("Codec: LDAC\n") != std::string::npos);
+        CHECK(info().find("Battery: 85%\n") != std::string::npos);
+    }
+    SECTION("A model without these capabilities is not asked") {
+        service.connect(address, "Some Unknown Device");
+        const auto sent = transport->sentFrames().size();
+        read();
+        CHECK(transport->sentFrames().size() == sent);
+    }
+}
 TEST_CASE("Lifecycle prefers connected candidates and honors explicit selection", "[core][recovery]") {
     auto transport = std::make_shared<ReplyTransport>();
     auto discovery = std::make_shared<FakeDeviceDiscovery>();
@@ -97,6 +170,97 @@ TEST_CASE("Lifecycle prefers connected candidates and honors explicit selection"
         service.startAutoConnect("11:22:33:44:55:66"); service.tick();
         CHECK(service.selectedAddress() == "11:22:33:44:55:66");
         CHECK(transport->attempts.size() == 1);
+    }
+}
+TEST_CASE("Lifecycle follows the headset that is connected to the computer", "[core][recovery]") {
+    const std::string first = "11:22:33:44:55:66", second = "22:22:33:44:55:66";
+    auto now = DeviceService::Clock::time_point{};
+    auto transport = std::make_shared<ReplyTransport>();
+    auto discovery = std::make_shared<FakeDeviceDiscovery>();
+    const auto setConnected = [&](bool firstConnected, bool secondConnected) {
+        discovery->setDevices({{"WH-1000XM6",DeviceAddress(first),true,firstConnected},
+            {"WH-1000XM5",DeviceAddress(second),true,secondConnected}});
+    };
+    const auto turnOff = [&](const std::string& address) {
+        setConnected(false, false);
+        transport->failAddress = address;
+        transport->simulateDisconnect();
+    };
+    const auto run = [&](DeviceService& service, int seconds) {
+        for (int i = 0; i < seconds * 2; ++i) { now += std::chrono::milliseconds(500); service.tick(); }
+    };
+    DeviceService service(transport, discovery, [&] { return now; });
+
+    SECTION("After a headset was chosen by hand") {
+        setConnected(true, false);
+        service.connect(DeviceAddress(first), "WH-1000XM6");
+        REQUIRE(service.isConnected());
+        turnOff(first);
+        run(service, 60);
+        REQUIRE_FALSE(service.isConnected());
+
+        setConnected(false, true);
+        run(service, 3);
+        REQUIRE(service.isConnected());
+        CHECK(service.selectedAddress() == second);
+    }
+    SECTION("The chosen headset wins when both are connected") {
+        setConnected(true, true);
+        service.connect(DeviceAddress(second), "WH-1000XM5");
+        transport->simulateDisconnect();
+        run(service, 1);
+        REQUIRE(service.isConnected());
+        CHECK(service.selectedAddress() == second);
+    }
+    SECTION("A newly connected headset does not wait out the retry delay") {
+        setConnected(false, false);
+        transport->failAddress = first;
+        service.startAutoConnect(first);
+        run(service, 40); // the next attempt is due at 61.5 s
+        REQUIRE_FALSE(service.isConnected());
+
+        transport->failAddress.clear();
+        setConnected(true, false);
+        run(service, 3);
+        CHECK(service.isConnected());
+    }
+    SECTION("A connected headset that keeps failing is still retried with a delay") {
+        setConnected(true, false);
+        transport->failAddress = first;
+        service.startAutoConnect(first);
+        run(service, 60);
+        // Attempts at 0.5, 1.5, 3.5, 7.5, 15.5 and 31.5 s.
+        CHECK(transport->attempts.size() == 6);
+    }
+    SECTION("A failing scan does not lengthen the retry delay") {
+        class FailingDiscovery : public FakeDeviceDiscovery {
+        public:
+            bool fail{true};
+            std::vector<sony::transport::DiscoveredDevice> discover() override {
+                if (fail) throw std::runtime_error("No Bluetooth adapter");
+                return FakeDeviceDiscovery::discover();
+            }
+        };
+        auto failing = std::make_shared<FailingDiscovery>();
+        failing->setDevices({{"WH-1000XM6",DeviceAddress(first),true,false}});
+        DeviceService other(transport, failing, [&] { return now; });
+        other.startAutoConnect();
+        run(other, 8); // attempts at 0.5, 1.5, 3.5 and 7.5 s; the next one at 15.5 s
+        failing->fail = false;
+        run(other, 7);
+        CHECK_FALSE(other.isConnected());
+        run(other, 1);
+        CHECK(other.isConnected());
+    }
+    SECTION("An address given at startup stays the only candidate") {
+        setConnected(false, false);
+        transport->failAddress = first;
+        service.startAutoConnect(first);
+        run(service, 5);
+        setConnected(false, true);
+        run(service, 40);
+        CHECK_FALSE(service.isConnected());
+        CHECK(service.selectedAddress() == first);
     }
 }
 TEST_CASE("Retry delay doubles and is capped at thirty seconds", "[core][recovery]") {

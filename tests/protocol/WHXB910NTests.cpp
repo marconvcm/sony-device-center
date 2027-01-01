@@ -97,7 +97,7 @@ TEST_CASE("WH-XB910N DSEE uses subtype 0x00, default V2 unaffected", "[protocol]
     ReplyingFakeTransport fake;
     SonyProtocolSession session(&fake);
     session.connect("11:22:33:44:55:66");
-    ProtocolV2 p(session, false, NoiseControlLayout::WhXb910N, false, 0x00);
+    ProtocolV2 p(session, false, NoiseControlLayout::WhXb910N, false, false, 0x00);
     SECTION("query") {
         fake.queueReply({
             SonyFrame{.type=DataType::Ack, .sequence=0},

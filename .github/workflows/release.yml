@@ -19,7 +19,7 @@ jobs:
     name: Tag matches project version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Compare
         run: |
           tag="${GITHUB_REF_NAME#v}"
@@ -35,7 +35,7 @@ jobs:
     needs: check-version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
 
@@ -65,7 +65,7 @@ jobs:
           cp build/*.deb build/*.rpm build/*.tar.gz dist/
           ls -la dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-packages
           path: dist/
@@ -75,7 +75,7 @@ jobs:
     needs: check-version
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
 
@@ -159,7 +159,7 @@ jobs:
           cp build/*.msi build/*.zip dist/
           ls -la dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-packages
           path: dist/
@@ -173,7 +173,7 @@ jobs:
       # Once enabled, missing credentials or failed trust checks stop release.
       SONY_REQUIRE_NOTARIZATION: ${{ vars.SONY_MACOS_SIGNING_ENABLED == 'true' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
 
@@ -220,7 +220,7 @@ jobs:
           cp build/*.dmg dist/
           ls -la dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-packages
           path: dist/
@@ -241,9 +241,9 @@ jobs:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
 

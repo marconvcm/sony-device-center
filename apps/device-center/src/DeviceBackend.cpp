@@ -41,7 +41,11 @@ void DeviceBackend::start() {
         connect(_timer, &QTimer::timeout, this, &DeviceBackend::poll);
         _timer->start();
         // Publish startup before timer-driven connection attempts begin.
-    } catch (const std::exception& ex) { emit error(QString::fromUtf8(ex.what()), _generation); }
+    } catch (const std::exception& ex) {
+        emit error(QString::fromUtf8(ex.what()), _generation);
+        // Startup failed before polling began, so nothing is searching.
+        emit snapshotReady(QByteArray("{\"connected\":false,\"connectionState\":\"disconnected\"}"), _generation);
+    }
     emit completed(_generation);
 }
 DeviceBackend::Json DeviceBackend::request(const std::string& method, const Json& params) {

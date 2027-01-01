@@ -57,5 +57,9 @@ The recursive `-r` is required for quarantined files inside the bundle.
   and non-default wind-control preservation still need physical acceptance testing.
 - Linux SDP discovery and connection setup remain synchronous. Separate Bluetooth
   applications or direct sessions can compete for the headset's control channel.
+- WH-1000XM3 equalizer writes are only applied while the headset uses the SBC
+  codec; under LDAC the headset acknowledges and ignores them.
+- The WH-1000XM5/XM6/XM3 fixes in this release were verified by contributors on
+  Linux hardware. Windows and macOS behaviour for them relies on CI builds only.
 
 ---
